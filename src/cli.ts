@@ -20,7 +20,7 @@ const USAGE =
 
 const DEFAULT_VERIFIER_MODELS = [
   "opencode-go/hy4-flash",
-  "opencode-go/mimo-v2.6-flash",
+  "opencode-go/qwen3.8-flash",
 ] as const;
 
 function parseModelList(raw: string | undefined, fallback: readonly string[]): readonly string[] {
