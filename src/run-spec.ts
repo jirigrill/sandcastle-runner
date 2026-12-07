@@ -3,7 +3,14 @@ import path from "node:path";
 import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { parseCliArgs } from "./cli.js";
-import { ensureDraftPr, loadSpecGraph, markPrReady } from "./github.js";
+import {
+  ensureDraftPr,
+  formatClosesFooter,
+  loadSpecGraph,
+  markPrReady,
+  updatePrBody,
+  type SpecContext,
+} from "./github.js";
 import {
   PROMPTS_DIR,
   SKILLS_DIR,
@@ -27,6 +34,69 @@ function hasScript(repoPath: string, scriptName: string): boolean {
   } catch {
     return false;
   }
+}
+
+async function detectCompletedTicketsOnBranch(
+  repoPath: string,
+  tickets: SpecContext["tickets"],
+): Promise<Set<number>> {
+  const completed = new Set<number>(
+    tickets.filter((t) => t.state === "CLOSED").map((t) => t.number),
+  );
+  const log = await execCmd("git", ["log", "main..HEAD", "--format=%s"], repoPath);
+  if (log.exitCode === 0) {
+    for (const line of log.stdout.split("\n")) {
+      const match = /^feat: complete ticket #(\d+)\b/.exec(line.trim());
+      if (match?.[1] !== undefined) {
+        completed.add(Number(match[1]));
+      }
+    }
+  }
+  return completed;
+}
+
+async function generateAndApplyPrBody(
+  repoPath: string,
+  verifierModel: string,
+  integrationBranch: string,
+  ctx: SpecContext,
+  prUrl: string,
+  completedTicketNumbers: readonly number[],
+  specComplete: boolean,
+  verifyOutput: string,
+): Promise<void> {
+  const scopeDescription = specComplete
+    ? `all ${ctx.tickets.length} tickets`
+    : `ticket(s) ${completedTicketNumbers.map((n) => `#${n}`).join(", ")}`;
+
+  console.log(`Generating PR body via pr skill (${verifierModel})...`);
+  const result = await run({
+    name: `spec-${ctx.specNumber}-pr-body`,
+    cwd: repoPath,
+    agent: createAgent(verifierModel),
+    sandbox: createSandbox(),
+    hooks: createSandboxHooks(),
+    branchStrategy: { type: "head" },
+    promptFile: path.join(PROMPTS_DIR, "pr-body-prompt.md"),
+    promptArgs: {
+      INTEGRATION_BRANCH: integrationBranch,
+      SCOPE_DESCRIPTION: scopeDescription,
+      SPEC_NUMBER: String(ctx.specNumber),
+      SPEC_TITLE: ctx.specTitle,
+      VERIFY_OUTPUT: verifyOutput.trim().slice(-4000),
+      SKILLS_DIR,
+    },
+    output: Output.string({
+      tag: "pr-body",
+      maxRetries: 2,
+    }),
+  });
+
+  const closes = formatClosesFooter(ctx.specNumber, completedTicketNumbers, specComplete);
+  const finalBody =
+    closes.length > 0 ? `${result.output.trim()}\n\n${closes}` : result.output.trim();
+  await updatePrBody(repoPath, ctx.repoSlug, prUrl, finalBody);
+  console.log(`Updated PR body: ${prUrl}`);
 }
 
 async function prepareIntegrationBranch(repoPath: string, branch: string): Promise<void> {
@@ -92,14 +162,42 @@ async function main(): Promise<void> {
   await prepareIntegrationBranch(config.repoPath, config.integrationBranch);
 
   const hostRepoMutex = new AsyncMutex();
+  const completedTickets = await detectCompletedTicketsOnBranch(config.repoPath, ctx.tickets);
   let draftPrUrl: string | null = null;
-  const syncDraftPr = async (): Promise<void> => {
-    draftPrUrl ??= await ensureDraftPr(config.repoPath, ctx, config.integrationBranch);
+  const syncDraftPr = async (mergedTicketNumber?: number): Promise<void> => {
+    if (mergedTicketNumber !== undefined) {
+      completedTickets.add(mergedTicketNumber);
+    }
+    const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+    draftPrUrl ??= await ensureDraftPr(
+      config.repoPath,
+      ctx,
+      config.integrationBranch,
+      [...completedTickets],
+      allComplete,
+    );
   };
 
   if (selectedTicket !== undefined) {
-    await runTicketPipeline(config, ctx, selectedTicket, hostRepoMutex, syncDraftPr);
+    await runTicketPipeline(config, ctx, selectedTicket, hostRepoMutex, () =>
+      syncDraftPr(selectedTicket.number),
+    );
+    const verifyRes = await execCmd("pnpm", ["verify"], config.repoPath);
+    const verifyOut = `${verifyRes.stdout}\n${verifyRes.stderr}`;
     await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
+    if (draftPrUrl !== null) {
+      const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+      await generateAndApplyPrBody(
+        config.repoPath,
+        config.verifierModel,
+        config.integrationBranch,
+        ctx,
+        draftPrUrl,
+        [...completedTickets],
+        allComplete,
+        verifyOut,
+      );
+    }
     console.log(
       `\nSingle ticket #${selectedTicket.number} complete! Draft PR: ${draftPrUrl ?? "(none)"}`,
     );
@@ -107,7 +205,7 @@ async function main(): Promise<void> {
   }
 
   await runDagScheduler(ctx.tickets, config.concurrency, (ticket) =>
-    runTicketPipeline(config, ctx, ticket, hostRepoMutex, syncDraftPr),
+    runTicketPipeline(config, ctx, ticket, hostRepoMutex, () => syncDraftPr(ticket.number)),
   );
 
   // Final full-branch review on integration branch
@@ -162,15 +260,31 @@ async function main(): Promise<void> {
     }
   }
 
-  await mustExec("pnpm", ["verify"], config.repoPath);
+  const finalVerify = await execCmd("pnpm", ["verify"], config.repoPath);
+  if (finalVerify.exitCode !== 0) {
+    throw new Error(`Final pnpm verify failed:\n${finalVerify.stdout}\n${finalVerify.stderr}`);
+  }
+  let verifyOut = `${finalVerify.stdout}\n${finalVerify.stderr}`;
   if (hasScript(config.repoPath, "test:e2e")) {
     console.log("Running pnpm test:e2e on integration branch...");
-    await mustExec("pnpm", ["test:e2e"], config.repoPath);
+    const e2eOut = await mustExec("pnpm", ["test:e2e"], config.repoPath);
+    verifyOut = `${verifyOut}\n\n$ pnpm test:e2e\n${e2eOut}`;
   }
 
   await syncDraftPr();
   await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
   if (draftPrUrl !== null) {
+    const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+    await generateAndApplyPrBody(
+      config.repoPath,
+      config.verifierModel,
+      config.integrationBranch,
+      ctx,
+      draftPrUrl,
+      [...completedTickets],
+      allComplete,
+      verifyOut,
+    );
     await markPrReady(config.repoPath, ctx.repoSlug, draftPrUrl);
     console.log(`\nSpec #${ctx.specNumber} complete! PR ready for review: ${draftPrUrl}`);
   }

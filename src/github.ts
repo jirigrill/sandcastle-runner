@@ -110,10 +110,25 @@ export async function loadSpecGraph(repoPath: string, specNumber: number): Promi
   };
 }
 
+export function formatClosesFooter(
+  specNumber: number,
+  completedTicketNumbers: readonly number[],
+  specComplete: boolean,
+): string {
+  const unique = [...new Set(completedTicketNumbers)].sort((a, b) => a - b);
+  const lines = [
+    ...(specComplete ? [`Closes #${specNumber}`] : []),
+    ...unique.map((n) => `Closes #${n}`),
+  ];
+  return lines.join("\n");
+}
+
 export async function ensureDraftPr(
   repoPath: string,
   ctx: SpecContext,
   integrationBranch: string,
+  completedTicketNumbers: readonly number[],
+  specComplete: boolean,
 ): Promise<string> {
   await mustExec("git", ["push", "-u", "origin", integrationBranch], repoPath);
 
@@ -126,10 +141,11 @@ export async function ensureDraftPr(
     return existing.stdout.trim();
   }
 
-  const closes = [
-    `Closes #${ctx.specNumber}`,
-    ...ctx.tickets.map((t) => `Closes #${t.number}`),
-  ].join("\n");
+  const closes = formatClosesFooter(ctx.specNumber, completedTicketNumbers, specComplete);
+  const body =
+    closes.length > 0
+      ? `Automated Sandcastle implementation of #${ctx.specNumber}.\n\n${closes}`
+      : `Automated Sandcastle implementation of #${ctx.specNumber}.`;
 
   const url = await mustExec(
     "gh",
@@ -146,12 +162,21 @@ export async function ensureDraftPr(
       "--title",
       `feat: ${ctx.specTitle}`,
       "--body",
-      `Automated Sandcastle implementation of #${ctx.specNumber}.\n\n${closes}`,
+      body,
     ],
     repoPath,
   );
   console.log(`Opened Draft PR: ${url}`);
   return url;
+}
+
+export async function updatePrBody(
+  repoPath: string,
+  repoSlug: string,
+  prUrl: string,
+  body: string,
+): Promise<void> {
+  await mustExec("gh", ["pr", "edit", prUrl, "--repo", repoSlug, "--body", body], repoPath);
 }
 
 export async function markPrReady(
