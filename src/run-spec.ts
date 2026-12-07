@@ -230,6 +230,7 @@ async function main(): Promise<void> {
     cwd: config.repoPath,
     verifierModels: config.verifierModels,
     promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
+    idleTimeoutSeconds: 1200,
     promptArgs: {
       INTEGRATION_BRANCH: config.integrationBranch,
       SPEC_NUMBER: String(ctx.specNumber),

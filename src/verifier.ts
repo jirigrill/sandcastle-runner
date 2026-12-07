@@ -19,6 +19,7 @@ export interface ConsensusReviewParams {
   readonly verifierModels: readonly string[];
   readonly promptFile: string;
   readonly promptArgs: Record<string, string>;
+  readonly idleTimeoutSeconds?: number;
 }
 
 function formatReviewBlock(model: string, review: ReviewResult): string {
@@ -44,6 +45,7 @@ async function runSingleReview(
   model: string,
   promptFile: string,
   promptArgs: Record<string, string>,
+  idleTimeoutSeconds?: number,
 ): Promise<ReviewResult> {
   const res = await run({
     name,
@@ -54,6 +56,7 @@ async function runSingleReview(
     hooks: createSandboxHooks(),
     promptFile,
     promptArgs,
+    ...(idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds } : {}),
     output: Output.object({
       tag: "review",
       schema: ReviewSchema,
@@ -64,8 +67,16 @@ async function runSingleReview(
 }
 
 export async function runConsensusReview(params: ConsensusReviewParams): Promise<ReviewResult> {
-  const { runPrefix, logPrefix, reviewSubject, cwd, verifierModels, promptFile, promptArgs } =
-    params;
+  const {
+    runPrefix,
+    logPrefix,
+    reviewSubject,
+    cwd,
+    verifierModels,
+    promptFile,
+    promptArgs,
+    idleTimeoutSeconds,
+  } = params;
 
   if (verifierModels.length === 0) {
     throw new Error("At least one verifier model is required.");
@@ -73,7 +84,14 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
 
   if (verifierModels.length === 1) {
     const model = verifierModels[0]!;
-    const verdict = await runSingleReview(runPrefix, cwd, model, promptFile, promptArgs);
+    const verdict = await runSingleReview(
+      runPrefix,
+      cwd,
+      model,
+      promptFile,
+      promptArgs,
+      idleTimeoutSeconds,
+    );
     console.log(
       `${logPrefix} Verifier (${model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
     );
@@ -89,6 +107,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
         model,
         promptFile,
         promptArgs,
+        idleTimeoutSeconds,
       );
       console.log(
         `${logPrefix} Verifier ${idx + 1} (${model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
