@@ -1,10 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { Output, opencode, run } from "@ai-hero/sandcastle";
+import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { parseCliArgs } from "./cli.js";
 import { ensureDraftPr, loadSpecGraph, markPrReady } from "./github.js";
-import { PROMPTS_DIR, SKILLS_DIR, createSandbox, createSandboxHooks } from "./sandbox.js";
+import {
+  PROMPTS_DIR,
+  SKILLS_DIR,
+  createAgent,
+  createSandbox,
+  createSandboxHooks,
+} from "./sandbox.js";
 import { runDagScheduler } from "./scheduler.js";
 import { AsyncMutex, execCmd, mustExec } from "./shell.js";
 import { ReviewSchema, runTicketPipeline } from "./ticket-pipeline.js";
@@ -111,7 +117,7 @@ async function main(): Promise<void> {
   const finalReview = await run({
     name: `spec-${ctx.specNumber}-final-review`,
     cwd: config.repoPath,
-    agent: opencode(config.verifierModel),
+    agent: createAgent(config.verifierModel),
     sandbox: createSandbox(),
     hooks: createSandboxHooks(),
     branchStrategy: { type: "head" },
@@ -137,7 +143,7 @@ async function main(): Promise<void> {
     await run({
       name: `spec-${ctx.specNumber}-final-fix`,
       cwd: config.repoPath,
-      agent: opencode(config.builderModel),
+      agent: createAgent(config.builderModel),
       sandbox: createSandbox(),
       hooks: createSandboxHooks(),
       branchStrategy: { type: "head" },

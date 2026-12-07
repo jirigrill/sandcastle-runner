@@ -1,8 +1,16 @@
-import { existsSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFileSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
+import { opencode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { shellQuote } from "./shell.js";
+
+export function createAgent(model: string) {
+  return opencode(model, {
+    extraArgs: ["--auto"],
+  });
+}
 
 export const SKILLS_DIR = path.join(homedir(), ".agents/skills");
 export const PROMPTS_DIR = path.resolve(import.meta.dirname, "..", "prompts");
@@ -10,10 +18,56 @@ export const PROMPTS_DIR = path.resolve(import.meta.dirname, "..", "prompts");
 const OPENCODE_AUTH_PATH = path.join(homedir(), ".local/share/opencode/auth.json");
 const PLAYWRIGHT_CACHE_DIR = path.join(homedir(), "Library/Caches/ms-playwright");
 
+let exportedAuthDir: string | null = null;
+let exportedAuthPath: string | null = null;
+let exitHookRegistered = false;
+
+export function cleanupOpenCodeAuth(): void {
+  if (exportedAuthDir !== null) {
+    rmSync(exportedAuthDir, { recursive: true, force: true });
+    exportedAuthDir = null;
+    exportedAuthPath = null;
+  }
+}
+
+function ensureExportedAuthPath(): string | null {
+  if (exportedAuthPath !== null && existsSync(exportedAuthPath)) {
+    return exportedAuthPath;
+  }
+
+  const exportedJson = execFileSync("opencode", ["auth", "export"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "sandcastle-opencode-auth-")));
+  chmodSync(dir, 0o700);
+  const filePath = path.join(dir, "auth-export.json");
+  writeFileSync(filePath, exportedJson, { encoding: "utf8", mode: 0o600 });
+  chmodSync(filePath, 0o600);
+
+  exportedAuthDir = dir;
+  exportedAuthPath = filePath;
+
+  if (!exitHookRegistered) {
+    exitHookRegistered = true;
+    process.once("exit", cleanupOpenCodeAuth);
+  }
+
+  return exportedAuthPath;
+}
+
 export function createSandbox() {
   const mounts: Array<{ hostPath: string; sandboxPath: string; readonly?: boolean }> = [];
+  const authExportPath = ensureExportedAuthPath();
 
-  if (existsSync(OPENCODE_AUTH_PATH)) {
+  if (authExportPath !== null) {
+    mounts.push({
+      hostPath: authExportPath,
+      sandboxPath: authExportPath,
+      readonly: true,
+    });
+  } else if (existsSync(OPENCODE_AUTH_PATH)) {
     mounts.push({
       hostPath: OPENCODE_AUTH_PATH,
       sandboxPath: OPENCODE_AUTH_PATH,
@@ -41,6 +95,19 @@ export function createSandbox() {
 }
 
 export function createSandboxHooks() {
+  const authExportPath = ensureExportedAuthPath();
+  if (authExportPath !== null) {
+    const quotedExport = shellQuote(authExportPath);
+    return {
+      sandbox: {
+        onSandboxReady: [
+          {
+            command: `opencode auth import --standalone ${quotedExport}`,
+          },
+        ],
+      },
+    };
+  }
   if (!existsSync(OPENCODE_AUTH_PATH)) {
     return undefined;
   }

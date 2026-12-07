@@ -1,10 +1,16 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { Output, createWorktree, opencode, run } from "@ai-hero/sandcastle";
+import { Output, createWorktree, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import type { CliConfig } from "./cli.js";
 import type { SpecContext, TicketNode } from "./github.js";
-import { PROMPTS_DIR, SKILLS_DIR, createSandbox, createSandboxHooks } from "./sandbox.js";
+import {
+  PROMPTS_DIR,
+  SKILLS_DIR,
+  createAgent,
+  createSandbox,
+  createSandboxHooks,
+} from "./sandbox.js";
 import { type AsyncMutex, execCmd, isAheadOf, mustExec } from "./shell.js";
 
 export const ReviewSchema = z.object({
@@ -84,7 +90,7 @@ export async function runTicketPipeline(
 
       await wt.run({
         name: `t${ticket.number}-build-r${round}`,
-        agent: opencode(config.builderModel),
+        agent: createAgent(config.builderModel),
         sandbox: createSandbox(),
         hooks: createSandboxHooks(),
         maxIterations: config.builderMaxIterations,
@@ -118,7 +124,7 @@ export async function runTicketPipeline(
         name: `t${ticket.number}-verify-r${round}`,
         cwd: wt.worktreePath,
         branchStrategy: { type: "head" },
-        agent: opencode(config.verifierModel),
+        agent: createAgent(config.verifierModel),
         sandbox: createSandbox(),
         hooks: createSandboxHooks(),
         promptFile: path.join(PROMPTS_DIR, "review-prompt.md"),
@@ -177,7 +183,7 @@ export async function runTicketPipeline(
         console.log(`[ticket #${ticket.number}] Resolving merge conflict...`);
         await wt.run({
           name: `t${ticket.number}-merge-fix`,
-          agent: opencode(config.builderModel),
+          agent: createAgent(config.builderModel),
           sandbox: createSandbox(),
           hooks: createSandboxHooks(),
           maxIterations: 3,
