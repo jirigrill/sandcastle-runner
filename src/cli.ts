@@ -6,7 +6,7 @@ export interface CliConfig {
   readonly ticketNumber: number | undefined;
   readonly integrationBranch: string;
   readonly builderModel: string;
-  readonly verifierModel: string;
+  readonly verifierModels: readonly string[];
   readonly maxRounds: number;
   readonly builderMaxIterations: number;
   readonly concurrency: number;
@@ -15,8 +15,27 @@ export interface CliConfig {
 
 const USAGE =
   "Usage: pnpm run:spec -- --repo <path> --spec <issue-number> [--ticket <issue-number>] " +
-  "[--integration <branch>] [--builder <model>] [--verifier <model>] " +
+  "[--integration <branch>] [--builder <model>] [--verifiers <m1,m2>] " +
   "[--max-rounds 4] [--builder-iterations 5] [--concurrency 3] [--dry-run]";
+
+const DEFAULT_VERIFIER_MODELS = [
+  "opencode-go/glm-5.3-flash",
+  "opencode-go/hy4-flash",
+] as const;
+
+function parseModelList(raw: string | undefined, fallback: readonly string[]): readonly string[] {
+  if (raw === undefined) {
+    return fallback;
+  }
+  const models = raw
+    .split(",")
+    .map((m) => m.trim())
+    .filter((m) => m.length > 0);
+  if (models.length === 0) {
+    throw new Error(`--verifiers must contain at least one model.\n${USAGE}`);
+  }
+  return models;
+}
 
 function parsePositiveInt(raw: string | undefined, fallback: number, flagName: string): number {
   if (raw === undefined) {
@@ -71,7 +90,10 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     ticketNumber,
     integrationBranch: flags.get("integration") ?? `integration/spec-${specNumber}`,
     builderModel: flags.get("builder") ?? "opencode-go/deepseek-v4.1-flash",
-    verifierModel: flags.get("verifier") ?? "opencode-go/glm-5.3-flash",
+    verifierModels: parseModelList(
+      flags.get("verifiers") ?? flags.get("verifier"),
+      DEFAULT_VERIFIER_MODELS,
+    ),
     maxRounds: parsePositiveInt(flags.get("max-rounds"), 4, "max-rounds"),
     builderMaxIterations: parsePositiveInt(
       flags.get("builder-iterations"),

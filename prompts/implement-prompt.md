@@ -41,7 +41,7 @@ Use Red-Green-Refactor (TDD):
 1. RED: write one failing test for observable external behavior.
 2. GREEN: write the minimal implementation to make it pass.
 3. REPEAT until every Acceptance Criterion of ticket #{{TASK_ID}} is satisfied.
-4. REFACTOR while keeping tests green.
+4. REFACTOR while keeping tests green — aim for the smallest, cleanest diff that fully satisfies every Acceptance Criterion (no dead code, no duplicated logic, no premature or unused abstractions).
 
 # FEEDBACK LOOPS
 

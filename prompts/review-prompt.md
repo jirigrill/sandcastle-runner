@@ -33,7 +33,8 @@ Read `AGENTS.md`, `GLOSSARY.md`, and `{{SKILLS_DIR}}/code-review/SKILL.md`, then
 1. **Acceptance Criteria & Spec Fidelity:** Every Acceptance Criterion of ticket #{{TASK_ID}} and every relevant User Story / Implementation Decision of Spec #{{SPEC_NUMBER}} is fully satisfied.
 2. **Domain & Repo Standards:** All identifiers and prose respect `GLOSSARY.md`; all invariants in `AGENTS.md` are respected (no `as any`, no `@ts-ignore`, no `eslint-disable`, no swallowed errors, no `NODE_ENV === "test"` / `VITEST` branching in `src/`, no live network in `pnpm verify`).
 3. **Correctness, Optimality & Security:** Edge cases, timers, async races, teardown/memory leaks (`hls.destroy()`, listeners, bounded maps), error handling, and security (input validation, no XSS/injection, no leaked credentials).
-4. **Test Quality:** Tests verify real external behavior and all Acceptance Criteria deterministically without testing private implementation details.
+4. **Minimality, Abstraction Quality & Smallest Clean Diff:** Actively challenge whether the exact same functionality can be achieved with **fewer lines of code and less complexity**. Flag unnecessary indirection, premature/unused abstractions, duplicated logic, dead code, verbose boilerplate, or speculative scaffolding not required by ticket #{{TASK_ID}}. Enforce the smallest, cleanest, most idiomatic change that fully covers every Acceptance Criterion.
+5. **Test Quality:** Tests verify real external behavior and all Acceptance Criteria deterministically without testing private implementation details.
 
 # OUTPUT FORMAT
 

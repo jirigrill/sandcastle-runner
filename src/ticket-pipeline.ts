@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { Output, createWorktree, run } from "@ai-hero/sandcastle";
-import { z } from "zod";
+import { createWorktree } from "@ai-hero/sandcastle";
 import type { CliConfig } from "./cli.js";
 import type { SpecContext, TicketNode } from "./github.js";
 import {
@@ -12,14 +11,7 @@ import {
   createSandboxHooks,
 } from "./sandbox.js";
 import { type AsyncMutex, execCmd, isAheadOf, mustExec } from "./shell.js";
-
-export const ReviewSchema = z.object({
-  approved: z.boolean(),
-  summary: z.string(),
-  issues: z.array(z.string()),
-});
-
-export type ReviewResult = z.infer<typeof ReviewSchema>;
+import { type ReviewResult, runConsensusReview } from "./verifier.js";
 
 async function runDeterministicGates(
   worktreePath: string,
@@ -119,15 +111,14 @@ export async function runTicketPipeline(
       }
 
       console.log(
-        `[ticket #${ticket.number}] Round ${round}/${config.maxRounds} — Verifier (${config.verifierModel})`,
+        `[ticket #${ticket.number}] Round ${round}/${config.maxRounds} — Verifiers (${config.verifierModels.join(", ")})`,
       );
-      const verifyRun = await run({
-        name: `t${ticket.number}-verify-r${round}`,
+      const verdict: ReviewResult = await runConsensusReview({
+        runPrefix: `t${ticket.number}-verify-r${round}`,
+        logPrefix: `[ticket #${ticket.number}]`,
+        reviewSubject: `ticket #${ticket.number} (${ticket.title}) in Spec #${ctx.specNumber}`,
         cwd: wt.worktreePath,
-        branchStrategy: { type: "head" },
-        agent: createAgent(config.verifierModel),
-        sandbox: createSandbox(),
-        hooks: createSandboxHooks(),
+        verifierModels: config.verifierModels,
         promptFile: path.join(PROMPTS_DIR, "review-prompt.md"),
         promptArgs: {
           TASK_ID: String(ticket.number),
@@ -140,17 +131,7 @@ export async function runTicketPipeline(
           ROUND: String(round),
           SKILLS_DIR,
         },
-        output: Output.object({
-          tag: "review",
-          schema: ReviewSchema,
-          maxRetries: 2,
-        }),
       });
-
-      const verdict: ReviewResult = verifyRun.output;
-      console.log(
-        `[ticket #${ticket.number}] Verifier: approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
-      );
 
       if (verdict.approved && verdict.issues.length === 0) {
         approved = true;

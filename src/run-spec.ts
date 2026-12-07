@@ -20,7 +20,8 @@ import {
 } from "./sandbox.js";
 import { runDagScheduler } from "./scheduler.js";
 import { AsyncMutex, execCmd, mustExec } from "./shell.js";
-import { ReviewSchema, runTicketPipeline } from "./ticket-pipeline.js";
+import { runTicketPipeline } from "./ticket-pipeline.js";
+import { runConsensusReview } from "./verifier.js";
 
 const PackageJsonSchema = z.object({
   scripts: z.record(z.string()).optional(),
@@ -120,7 +121,9 @@ async function main(): Promise<void> {
 
   console.log(`Spec #${ctx.specNumber}: ${ctx.specTitle}`);
   console.log(`Repo: ${ctx.repoSlug} (${config.repoPath})`);
-  console.log(`Builder: ${config.builderModel} | Verifier: ${config.verifierModel}`);
+  console.log(
+    `Builder: ${config.builderModel} | Verifiers: ${config.verifierModels.join(", ")}`,
+  );
   console.log(
     `Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}`,
   );
@@ -189,7 +192,7 @@ async function main(): Promise<void> {
       const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
       await generateAndApplyPrBody(
         config.repoPath,
-        config.verifierModel,
+        config.verifierModels[0]!,
         config.integrationBranch,
         ctx,
         draftPrUrl,
@@ -210,15 +213,14 @@ async function main(): Promise<void> {
 
   // Final full-branch review on integration branch
   console.log(
-    `\nAll ${ctx.tickets.length} tickets complete! Running final review (${config.verifierModel})...`,
+    `\nAll ${ctx.tickets.length} tickets complete! Running final review (${config.verifierModels.join(", ")})...`,
   );
-  const finalReview = await run({
-    name: `spec-${ctx.specNumber}-final-review`,
+  const finalVerdict = await runConsensusReview({
+    runPrefix: `spec-${ctx.specNumber}-final-review`,
+    logPrefix: `[spec #${ctx.specNumber}]`,
+    reviewSubject: `final integration branch ${config.integrationBranch} for Spec #${ctx.specNumber} (${ctx.specTitle})`,
     cwd: config.repoPath,
-    agent: createAgent(config.verifierModel),
-    sandbox: createSandbox(),
-    hooks: createSandboxHooks(),
-    branchStrategy: { type: "head" },
+    verifierModels: config.verifierModels,
     promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
     promptArgs: {
       INTEGRATION_BRANCH: config.integrationBranch,
@@ -227,16 +229,11 @@ async function main(): Promise<void> {
       SPEC_BODY: ctx.specBody,
       SKILLS_DIR,
     },
-    output: Output.object({
-      tag: "review",
-      schema: ReviewSchema,
-      maxRetries: 2,
-    }),
   });
 
-  if (!finalReview.output.approved && finalReview.output.issues.length > 0) {
+  if (!finalVerdict.approved && finalVerdict.issues.length > 0) {
     console.log(
-      `Final review raised ${finalReview.output.issues.length} issue(s); running final Builder fix pass...`,
+      `Final review raised ${finalVerdict.issues.length} issue(s); running final Builder fix pass...`,
     );
     await run({
       name: `spec-${ctx.specNumber}-final-fix`,
@@ -251,7 +248,7 @@ async function main(): Promise<void> {
         INTEGRATION_BRANCH: config.integrationBranch,
         SPEC_NUMBER: String(ctx.specNumber),
         SPEC_TITLE: ctx.specTitle,
-        ISSUES_BLOCK: finalReview.output.issues.map((i, idx) => `${idx + 1}. ${i}`).join("\n"),
+        ISSUES_BLOCK: finalVerdict.issues.map((i, idx) => `${idx + 1}. ${i}`).join("\n"),
       },
     });
     const postFixStatus = await mustExec("git", ["status", "--porcelain"], config.repoPath);
@@ -277,7 +274,7 @@ async function main(): Promise<void> {
     const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
     await generateAndApplyPrBody(
       config.repoPath,
-      config.verifierModel,
+      config.verifierModels[0]!,
       config.integrationBranch,
       ctx,
       draftPrUrl,
