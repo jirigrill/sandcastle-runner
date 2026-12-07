@@ -1,0 +1,84 @@
+import path from "node:path";
+
+export interface CliConfig {
+  readonly repoPath: string;
+  readonly specNumber: number;
+  readonly ticketNumber: number | undefined;
+  readonly integrationBranch: string;
+  readonly builderModel: string;
+  readonly verifierModel: string;
+  readonly maxRounds: number;
+  readonly builderMaxIterations: number;
+  readonly concurrency: number;
+  readonly dryRun: boolean;
+}
+
+const USAGE =
+  "Usage: pnpm run:spec -- --repo <path> --spec <issue-number> [--ticket <issue-number>] " +
+  "[--integration <branch>] [--builder <model>] [--verifier <model>] " +
+  "[--max-rounds 4] [--builder-iterations 5] [--concurrency 3] [--dry-run]";
+
+function parsePositiveInt(raw: string | undefined, fallback: number, flagName: string): number {
+  if (raw === undefined) {
+    return fallback;
+  }
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`Invalid integer for --${flagName}: "${raw}"`);
+  }
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new Error(`Flag --${flagName} must be >= 1, got ${raw}`);
+  }
+  return value;
+}
+
+export function parseCliArgs(argv: readonly string[]): CliConfig {
+  const flags = new Map<string, string>();
+  let dryRun = false;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === undefined || arg === "--") {
+      continue;
+    }
+    if (arg === "--dry-run") {
+      dryRun = true;
+      continue;
+    }
+    if (!arg.startsWith("--")) {
+      throw new Error(`Unexpected positional argument: "${arg}"\n${USAGE}`);
+    }
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith("--")) {
+      throw new Error(`Missing value for flag ${arg}\n${USAGE}`);
+    }
+    flags.set(arg.slice(2), next);
+    i++;
+  }
+
+  const specRaw = flags.get("spec");
+  if (specRaw === undefined) {
+    throw new Error(`Missing required --spec flag.\n${USAGE}`);
+  }
+  const specNumber = parsePositiveInt(specRaw, 0, "spec");
+  const ticketRaw = flags.get("ticket");
+  const ticketNumber =
+    ticketRaw !== undefined ? parsePositiveInt(ticketRaw, 0, "ticket") : undefined;
+
+  return {
+    repoPath: path.resolve(flags.get("repo") ?? process.cwd()),
+    specNumber,
+    ticketNumber,
+    integrationBranch: flags.get("integration") ?? `integration/spec-${specNumber}`,
+    builderModel: flags.get("builder") ?? "opencode-go/deepseek-v4.1-flash",
+    verifierModel: flags.get("verifier") ?? "opencode-go/glm-5.3-flash",
+    maxRounds: parsePositiveInt(flags.get("max-rounds"), 4, "max-rounds"),
+    builderMaxIterations: parsePositiveInt(
+      flags.get("builder-iterations"),
+      5,
+      "builder-iterations",
+    ),
+    concurrency: parsePositiveInt(flags.get("concurrency"), 3, "concurrency"),
+    dryRun,
+  };
+}
