@@ -19,8 +19,8 @@ const USAGE =
   "[--max-rounds 4] [--builder-iterations 5] [--concurrency 3] [--dry-run]";
 
 const DEFAULT_VERIFIER_MODELS = [
-  "opencode-go/glm-5.3-flash",
   "opencode-go/hy4-flash",
+  "opencode-go/mimo-v2.6-flash",
 ] as const;
 
 function parseModelList(raw: string | undefined, fallback: readonly string[]): readonly string[] {

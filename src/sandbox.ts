@@ -6,9 +6,22 @@ import { opencode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { shellQuote } from "./shell.js";
 
+const OPENCODE_CONFIG_CONTENT = JSON.stringify({
+  websearch: {
+    provider: "random",
+  },
+  permission: {
+    websearch: "allow",
+    webfetch: "allow",
+  },
+});
+
 export function createAgent(model: string) {
   return opencode(model, {
     extraArgs: ["--auto"],
+    env: {
+      OPENCODE_CONFIG_CONTENT,
+    },
   });
 }
 
