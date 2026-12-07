@@ -134,7 +134,20 @@ export async function ensureDraftPr(
 
   const existing = await execCmd(
     "gh",
-    ["pr", "view", integrationBranch, "--repo", ctx.repoSlug, "--json", "url", "--jq", ".url"],
+    [
+      "pr",
+      "list",
+      "--head",
+      integrationBranch,
+      "--state",
+      "open",
+      "--repo",
+      ctx.repoSlug,
+      "--json",
+      "url",
+      "--jq",
+      ".[0].url // empty",
+    ],
     repoPath,
   );
   if (existing.exitCode === 0 && existing.stdout.trim().length > 0) {
