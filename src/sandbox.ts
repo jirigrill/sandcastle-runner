@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { opencode } from "@ai-hero/sandcastle";
@@ -83,6 +83,14 @@ export function createSandbox() {
       sandboxPath: PLAYWRIGHT_CACHE_DIR,
       readonly: true,
     });
+  }
+
+  // pnpm v12+ ignores TMPDIR and writes store locks to /private/tmp/pnpm-store-operation-locks-<uid>
+  const uid = process.getuid?.();
+  if (uid !== undefined) {
+    const pnpmLockDir = `/private/tmp/pnpm-store-operation-locks-${uid}`;
+    mkdirSync(pnpmLockDir, { recursive: true });
+    mounts.push({ hostPath: pnpmLockDir, sandboxPath: pnpmLockDir });
   }
 
   return seatbelt({
