@@ -9,14 +9,20 @@ ONLY WORK ON TICKET #{{TASK_ID}}. Do not implement future tickets.
 
 - Read `AGENTS.md` and `GLOSSARY.md` in the repository root first.
 - Follow the TDD discipline in `{{SKILLS_DIR}}/tdd/SKILL.md` (red -> green -> refactor in small vertical slices).
-- Parent Spec (#{{SPEC_NUMBER}}): {{SPEC_URL}}
-- Ticket (#{{TASK_ID}}): {{ISSUE_URL}}
+- Parent Spec (#{{SPEC_NUMBER}}): {{SPEC_URL}} (full text included in `# CONTEXT` below — do not re-fetch via `gh` or `curl`)
+- Ticket (#{{TASK_ID}}): {{ISSUE_URL}} (full text included below — do not re-fetch via `gh` or `curl`)
 
 ## Ticket #{{TASK_ID}} Description & Acceptance Criteria
 
 {{ISSUE_BODY}}
 {{FEEDBACK_BLOCK}}
 # CONTEXT
+
+## Parent Spec (#{{SPEC_NUMBER}}: {{SPEC_TITLE}}) — Background Context Only
+
+Read this for shared architectural decisions, domain terminology, and cross-ticket boundaries. **Do NOT implement other tickets from this spec** — only implement Ticket #{{TASK_ID}}.
+
+{{SPEC_BODY}}
 
 Here are the last 10 commits on this branch:
 

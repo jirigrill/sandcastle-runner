@@ -103,6 +103,7 @@ export async function runTicketPipeline(
           SPEC_URL: ctx.specUrl,
           ISSUE_URL: ticket.url,
           ISSUE_BODY: ticket.body,
+          SPEC_BODY: ctx.specBody,
           FEEDBACK_BLOCK: feedbackBlock,
           SKILLS_DIR,
         },
