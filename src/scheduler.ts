@@ -10,10 +10,12 @@ export async function runDagScheduler(
   tickets: readonly TicketNode[],
   concurrency: number,
   worker: (ticket: TicketNode) => Promise<void>,
+  alreadyCompleted: ReadonlySet<number> = new Set(),
 ): Promise<void> {
-  const completed = new Set<number>(
-    tickets.filter((t) => t.state === "CLOSED").map((t) => t.number),
-  );
+  const completed = new Set<number>([
+    ...tickets.filter((t) => t.state === "CLOSED").map((t) => t.number),
+    ...alreadyCompleted,
+  ]);
   const failed = new Map<number, Error>();
   const active = new Map<number, Promise<void>>();
 

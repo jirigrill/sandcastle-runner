@@ -207,8 +207,16 @@ async function main(): Promise<void> {
     return;
   }
 
-  await runDagScheduler(ctx.tickets, config.concurrency, (ticket) =>
-    runTicketPipeline(config, ctx, ticket, hostRepoMutex, () => syncDraftPr(ticket.number)),
+  if (completedTickets.size > 0) {
+    const skipped = [...completedTickets].sort((a, b) => a - b).map((n) => `#${n}`).join(", ");
+    console.log(`\nResuming ${config.integrationBranch}: skipping already-completed ticket(s): ${skipped}`);
+  }
+
+  await runDagScheduler(
+    ctx.tickets,
+    config.concurrency,
+    (ticket) => runTicketPipeline(config, ctx, ticket, hostRepoMutex, () => syncDraftPr(ticket.number)),
+    completedTickets,
   );
 
   // Final full-branch review on integration branch
