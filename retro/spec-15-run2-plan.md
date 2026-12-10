@@ -78,16 +78,36 @@
 | **`S1`** `pr-body-prompt.md` | Audit pokrytí sekcí `pr/SKILL.md` | **PASS** | Pokryty všechny nové prvky: 2–3větý úvodní kontext pro velká PR, povinný doprovodný text ke všem vizuálům, mapování Spec→důkaz + limity ověření v `Evidence`, binární assety v git historii v `Merge Danger` (vč. předání `SPEC_BODY` z `run-spec.ts`). |
 | **`R5`** Adversarial Staff+ review | Izolovaný Verifier-only mikro-test (`hy4-flash` + `qwen3.8-flash`, detached worktrees) | **PASS** | Na `#19` (`1bcb031`) `qwen3.8-flash` výslovně identifikoval **UTC-midnight 502 okno** (Run 1 ho zcela přehlédl) bez zbytečné debaty; na `#20` (`a73d04b`) **0 false positives** a navíc odhalena **skutečná UI regrese** z Run 1 (`emitHealth` v `src/viewer/viewer.ts:690-700` přebudovává `Overlay` objekt a rozbíjí reference-equality dedupe z `#17`), potvrzená oběma Verifiery v debatě s přesným `file:line` a minimální opravou. |
 
-##### Detail mikro-testu `R5` (session JSONy vs. Run 1 Verifier baseline)
+##### Výsledek mikro-testu `R5` — ticket `#19` (`a73d04b..1bcb031`, citlivost)
 
-| Ticket / Běh | Fáze (Sessions) | Wall-clock | Agent-time | Total tokens | Uncached tokens | Output / Reasoning | Verdikt & kvalita |
-|---|---|---:|---:|---:|---:|---:|---|
-| **`#19` Run 1 baseline** (`hy4`+`qwen`) | 2V + 2D + 1C (5) | — | 9.35 m (560.8 s) | 1.51M | 398.7k | 31.7k / 26.8k | `approved=true` (UTC-midnight 502 nezachycen) |
-| **`#19` R5 mikro-test** (`hy4`+`qwen`) | 2V (2) | 8.21 m (492.8 s) | 14.90 m (893.8 s) | 1.80M | **208.6k (-47.7 %)** | 25.1k / 18.6k | `approved=true`, `qwen` zachytil UTC-midnight 502 okno (vyhodnoceno jako v rámci graceful degradation dle zadání), 0 debat |
-| **`#20` Run 1 baseline** (`glm`+`hy4`) | 2V (2) | 3.96 m (237.4 s) | 5.91 m (354.8 s) | 0.72M | 189.2k | 1.5k / 24.3k | `approved=true` (přehlédl `emitHealth` regresi) |
-| **`#20` R5 mikro-test** (`hy4`+`qwen`) | 2V + 2D + 1C (5) | 12.10 m (726.0 s) | 19.03 m (1141.8 s) | 1.87M | 450.0k | 33.3k / 22.6k | **`approved=false` (1 true positive, 0 false positives)** — oba Verifieři se shodli na `emitHealth` (`viewer.ts:690-700`) regresi vůči `#17` |
+| Rozsah / Metrika | Run 1 baseline (`#19`, Verifieři) | `R5` mikro-test (`#19`, Verifieři) | Delta |
+|---|---:|---:|---:|
+| **Kola / Sessions** | 1R+D (2V, 2D, 1C) / 5 | 1R (2V) / 2 | **-3 sessions** |
+| **Verifieři — Wall-clock** | 6.48 m (389.0 s) | 8.03 m (481.9 s) | +23.9 % |
+| **Verifieři — Agent-time** | 9.35 m (560.8 s) | 14.90 m (893.8 s) | +59.4 % |
+| **Verifieři — Total tokens** | 1.51M | 1.80M | +19.2 % |
+| **Verifieři — Uncached tokens** | 398.7k | **208.6k** | **-47.7 %** |
+| **Verifieři — Output / Reasoning** | 31.7k / 26.8k | **25.1k / 18.6k** | **-20.9 % / -30.6 %** |
+| **Verifieři — Cache read** | 1.11M | 1.59M | +43.2 % |
+| **Verifieři — Tool calls** | 75 | **56** (`shell:27, read:25, subagent:2, grep:1, websearch:1`) | **-25.3 %** |
+| **Verdikt & kvalita** | `approved=true` (UTC-midnight 502 nezachycen) | `approved=true` (`qwen` zachytil UTC-midnight 502 okno, 0 debat) | vyšší citlivost, bez zbytečné debaty |
 
-- **Závěr Fáze 1:** Všechny změny `R1`–`R5` a `S1` prošly individuální validací i `pnpm typecheck`. `R5` prokazatelně zvýšil hloubku boundary-tracingu (zachytil jak UTC-midnight 502 okno na `#19`, tak reálnou `Overlay` identity regresi na `#20`) při 0 false positives a snížení uncached tokenů na `#19` o 47.7 % díky eliminaci zbytečné debaty.
+##### Výsledek mikro-testu `R5` — ticket `#20` (`d2d4195..a73d04b`, false positives & náklady)
+
+| Rozsah / Metrika | Run 1 baseline (`#20`, Verifieři) | `R5` mikro-test (`#20`, Verifieři) | Delta |
+|---|---:|---:|---:|
+| **Kola / Sessions** | 1R (2V) / 2 | 1R+D (2V, 2D, 1C) / 5 | +3 sessions *(debata kvůli 1 reálné regresi)* |
+| **Verifieři — Wall-clock** | 3.96 m (237.4 s) | 11.98 m (719.0 s) | +202.9 % *(confounder: `qwen3.8-flash` vs `glm-5.3-flash` + debata)* |
+| **Verifieři — Agent-time** | 5.91 m (354.8 s) | 19.03 m (1141.8 s) | +221.8 % *(viz výše)* |
+| **Verifieři — Total tokens** | 0.72M | 1.87M | +161.1 % *(viz výše)* |
+| **Verifieři — Uncached tokens** | 189.2k | 450.0k | +137.9 % *(viz výše)* |
+| **Verifieři — Output / Reasoning** | 1.5k / 24.3k | 33.3k / 22.6k | +2103 % / -7.0 % *(viz výše; `qwen` ukládá reasoning do `output`)* |
+| **Verifieři — Cache read** | 0.53M | 1.42M | +168.7 % *(viz výše)* |
+| **Verifieři — Tool calls** | 26 | 65 (`read:35, shell:21, grep:8, execute:1`) | +150.0 % *(hlubší self-falsification & trace)* |
+| **Verdikt & kvalita** | `approved=true` (přehlédl `emitHealth` regresi) | **`approved=false` (1 true positive, 0 false positives)** | zachycena reálná UI regrese `#17` |
+
+- **Poznámka k confounderům:** Na `#19` běžel v Run 1 i v `R5` mikro-testu shodný pár `hy4-flash` + `qwen3.8-flash` (přímé srovnání bez modelového confounderů). Na `#20` běžel v Run 1 pár `glm-5.3-flash` + `hy4-flash` (bez debaty), zatímco v `R5` mikro-testu běžel cílový pár `hy4-flash` + `qwen3.8-flash` a navíc se oprávněně spustila debata + konsenzus kvůli odhalené regresi `emitHealth` (`src/viewer/viewer.ts:690-700`).
+- **Verdikt Fáze 1:** **PONECHAT všechny změny `R1`–`R5` a `S1` pro Run 2.** Deterministické guardrails (`R1`–`R4`) i `S1` prošly bez výhrad; `R5` prokazatelně zvýšil hloubku boundary-tracingu (zachytil jak UTC-midnight 502 okno na `#19`, tak reálnou `Overlay` identity regresi na `#20`) při **0 false positives** a na přímo srovnatelném `#19` snížil uncached tokeny o **-47.7 %** a počet tool calls o **-25.3 %** díky eliminaci zbytečné debaty.
 
 ---
 
