@@ -195,10 +195,10 @@
 
 ## Fáze 4 — Zmrazení výchozího bodu, Run 2 a A/B vyhodnocení
 
-- [ ] **4.1 A/B hygiena zadání & tagy**
-  - Zaznamenat stav zadání do manifestu Run 2: `#18` zůstává v aktuálním znění (shodné s dokončenou částí Run 1), `#19` zůstává beze změny (testujeme, zda `R5` + `M3` samy odhalí live ČHMÚ UTC-rollover 502 bug).
-  - V obou repozitářích commitnout všechny změny z Fází 1–2 a vytvořit tag `experiment/spec-15-run2-start`.
-  - **Izolace proti git-history leakage (nález z Fáze 2):** Run 2 spustit v samostatném čistém `--single-branch` klonu `main` (bez `integration/spec-15`, `origin/integration/spec-15`, `baseline/spec-15-run1` a `ticket/*` refs v `.git`), aby `shell`-only Builder nemohl číst Run 1 řešení přes `git log --all` / `git show`.
+- [x] **4.1 A/B hygiena zadání & tagy**
+  - Zaznamenat stav zadání do manifestu Run 2: `#18` zůstává v aktuálním znění (shodné s dokončenou částí Run 1), `#19` zůstává beze změny (testujeme, zda `R5` + `M3` samy odhalí live ČHMÚ UTC-rollover 502 bug). *(Zapsáno v [manifest.md](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-run2/manifest.md); všech 9 issues `#15`–`#23` má 0 komentářů a je beze změny od `2026-12-08T10:35:17Z–19Z`.)*
+  - V obou repozitářích commitnout všechny změny z Fází 1–2 a vytvořit tag `experiment/spec-15-run2-start`. *(Pushnuto na `origin` v `mountain-panorama@6ce5e63` i `sandcastle-runner`.)*
+  - **Izolace proti git-history leakage (nález z Fáze 2):** Run 2 spustit v samostatném čistém `--single-branch` klonu `main` (bez `integration/spec-15`, `origin/integration/spec-15`, `baseline/spec-15-run1` a `ticket/*` refs v `.git`), aby `shell`-only Builder nemohl číst Run 1 řešení přes `git log --all` / `git show`. *(Připraven klon `/Users/jirigrill/Developer/mountain-panorama-run2` přes `--single-branch --branch main --no-tags`; `git for-each-ref` má pouze `refs/heads/main` a `refs/remotes/origin/main`; `pnpm verify` 4/4 pass; `sandcastle-runner --dry-run` ověřen.)*
 - [ ] **4.2 Spuštění Run 2**
   - Spustit `sandcastle-runner` nad Spec #15 z `main` na nové integrační větvi (např. `integration/spec-15-run2`, aby PR #28 / `integration/spec-15` zůstalo nedotčené).
   - **Pravidlo čistoty běhu:** během Run 2 neupravovat `sandcastle-runner` ani prompty; případné selhání/timeout nezahazovat, ale klasifikovat a započítat do výsledku Run 2.
