@@ -16,20 +16,43 @@ const OPENCODE_CONFIG_CONTENT = JSON.stringify({
   },
 });
 
-export function createAgent(model: string) {
-  return opencode(model, {
-    extraArgs: ["--auto"],
-    env: {
-      OPENCODE_CONFIG_CONTENT,
-    },
-  });
-}
+const OPENCODE_SHELL_ONLY_CONFIG_CONTENT = JSON.stringify({
+  permission: {
+    "*": "deny",
+    shell: "allow",
+  },
+});
 
 export const SKILLS_DIR = path.join(homedir(), ".agents/skills");
 export const PROMPTS_DIR = path.resolve(import.meta.dirname, "..", "prompts");
 
 const OPENCODE_AUTH_PATH = path.join(homedir(), ".local/share/opencode/auth.json");
-const PLAYWRIGHT_CACHE_DIR = path.join(homedir(), "Library/Caches/ms-playwright");
+export const PLAYWRIGHT_CACHE_DIR = path.join(homedir(), "Library/Caches/ms-playwright");
+
+export interface CreateAgentOptions {
+  readonly shellOnly?: boolean;
+  readonly playwrightCacheDir?: string;
+}
+
+export function buildAgentEnv(options?: CreateAgentOptions): Record<string, string> {
+  const env: Record<string, string> = {
+    OPENCODE_CONFIG_CONTENT: options?.shellOnly
+      ? OPENCODE_SHELL_ONLY_CONFIG_CONTENT
+      : OPENCODE_CONFIG_CONTENT,
+  };
+  const cacheDir = options?.playwrightCacheDir ?? PLAYWRIGHT_CACHE_DIR;
+  if (existsSync(cacheDir)) {
+    env.PLAYWRIGHT_BROWSERS_PATH = cacheDir;
+  }
+  return env;
+}
+
+export function createAgent(model: string, options?: CreateAgentOptions) {
+  return opencode(model, {
+    extraArgs: ["--auto"],
+    env: buildAgentEnv(options),
+  });
+}
 
 let exportedAuthDir: string | null = null;
 let exportedAuthPath: string | null = null;

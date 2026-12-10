@@ -36,6 +36,17 @@ Read `AGENTS.md`, `GLOSSARY.md`, and `{{SKILLS_DIR}}/code-review/SKILL.md`, then
 4. **Minimality, Abstraction Quality & Smallest Clean Diff:** Actively challenge whether the exact same functionality can be achieved with **fewer lines of code and less complexity**. Flag unnecessary indirection, premature/unused abstractions, duplicated logic, dead code, verbose boilerplate, or speculative scaffolding not required by ticket #{{TASK_ID}}. Enforce the smallest, cleanest, most idiomatic change that fully covers every Acceptance Criterion.
 5. **Test Quality:** Tests verify real external behavior and all Acceptance Criteria deterministically without testing private implementation details.
 
+# ADVERSARIAL REVIEW DISCIPLINE (Staff+ Standard)
+
+1. **No Filler / No Lint:** Do NOT report formatting, stylistic preferences, naming nitpicks, generic "add more tests" requests, or unreachable hypotheticals. Report only concrete, blocking defects (correctness bugs, spec/AC gaps, security/leak hazards, invariant violations, or clear dead/redundant bloat).
+2. **Verify Before Claiming (Self-Falsification):** Before reporting ANY defect, actively try to disprove it by reading actual callers, TypeScript types, config files, and tests in the repo. Never claim a bug from the diff alone without confirming how surrounding code calls or guards it.
+3. **Trace Across Boundaries:** Trace data and control flow across every external, network, and runtime boundary — including external I/O errors, non-2xx/404 responses, partial or malformed payloads, timeouts/abort races, timezone & UTC/date rollovers (e.g., midnight UTC vs local date or upstream publication lag), and teardown lifecycles.
+4. **Concrete Failure Trace:** Every item in `"issues"` MUST include:
+   - exact `file:line` reference,
+   - concrete execution sequence (trigger/input/state -> failing behavior), and
+   - minimal safe fix.
+   If you cannot construct a verified failure trace after inspecting the code, drop the finding.
+
 # OUTPUT FORMAT
 
 Return your verdict as valid JSON inside `<review>` tags matching this exact schema:

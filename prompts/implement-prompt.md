@@ -36,7 +36,11 @@ Explore the relevant files in the repository before writing code. Pay close atte
 
 # EXECUTION
 
-Use Red-Green-Refactor (TDD):
+If a `Fix Round Rules` / `Feedback from previous round` section is present above (Round >= 2), you are in a **fix round**:
+- Fix ONLY the reported defects with the smallest possible diff.
+- Do NOT add unrequested new abstractions, subsystems, or refactors outside the reported defects.
+
+Otherwise (Round 1), use Red-Green-Refactor (TDD):
 
 1. RED: write one failing test for observable external behavior.
 2. GREEN: write the minimal implementation to make it pass.

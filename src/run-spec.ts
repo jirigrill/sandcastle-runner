@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { parseCliArgs } from "./cli.js";
@@ -12,6 +13,7 @@ import {
   type SpecContext,
 } from "./github.js";
 import {
+  PLAYWRIGHT_CACHE_DIR,
   PROMPTS_DIR,
   SKILLS_DIR,
   createAgent,
@@ -22,6 +24,19 @@ import { runDagScheduler } from "./scheduler.js";
 import { AsyncMutex, execCmd, mustExec } from "./shell.js";
 import { runTicketPipeline } from "./ticket-pipeline.js";
 import { runConsensusReview } from "./verifier.js";
+
+export function formatPlaywrightCacheWarning(
+  cacheDir: string = PLAYWRIGHT_CACHE_DIR,
+): string | null {
+  if (existsSync(cacheDir)) {
+    return null;
+  }
+  return (
+    `[pre-flight] Warning: Playwright browser cache not found at ${cacheDir}. ` +
+    `Playwright E2E tests inside the Seatbelt sandbox will fail without cached browsers. ` +
+    `Run \`npx playwright install chromium\` on the host before starting.`
+  );
+}
 
 const PackageJsonSchema = z.object({
   scripts: z.record(z.string()).optional(),
@@ -40,11 +55,12 @@ function hasScript(repoPath: string, scriptName: string): boolean {
 async function detectCompletedTicketsOnBranch(
   repoPath: string,
   tickets: SpecContext["tickets"],
+  branchRef = "HEAD",
 ): Promise<Set<number>> {
   const completed = new Set<number>(
     tickets.filter((t) => t.state === "CLOSED").map((t) => t.number),
   );
-  const log = await execCmd("git", ["log", "main..HEAD", "--format=%s"], repoPath);
+  const log = await execCmd("git", ["log", `main..${branchRef}`, "--format=%s"], repoPath);
   if (log.exitCode === 0) {
     for (const line of log.stdout.split("\n")) {
       const match = /^feat: complete ticket #(\d+)\b/.exec(line.trim());
@@ -84,6 +100,7 @@ async function generateAndApplyPrBody(
       SCOPE_DESCRIPTION: scopeDescription,
       SPEC_NUMBER: String(ctx.specNumber),
       SPEC_TITLE: ctx.specTitle,
+      SPEC_BODY: ctx.specBody,
       VERIFY_OUTPUT: verifyOutput.trim().slice(-4000),
       SKILLS_DIR,
     },
@@ -122,11 +139,15 @@ async function main(): Promise<void> {
   console.log(`Spec #${ctx.specNumber}: ${ctx.specTitle}`);
   console.log(`Repo: ${ctx.repoSlug} (${config.repoPath})`);
   console.log(
-    `Builder: ${config.builderModel} | Verifiers: ${config.verifierModels.join(", ")}`,
+    `Builder: ${config.builderModel}${config.builderShellOnly ? " (shell-only)" : ""} | Verifiers: ${config.verifierModels.join(", ")}`,
   );
   console.log(
-    `Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}`,
+    `Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}${config.resumeTicket ? " | Resume-ticket mode" : ""}${config.noPr ? " | No-PR mode" : ""}`,
   );
+  const playwrightWarning = formatPlaywrightCacheWarning();
+  if (playwrightWarning !== null) {
+    console.warn(playwrightWarning);
+  }
   console.log(`\nTask graph (${ctx.tickets.length} tickets):`);
   for (const t of ctx.tickets) {
     const blockers =
@@ -137,6 +158,13 @@ async function main(): Promise<void> {
     console.log(`  #${t.number} [${t.state}] ${t.title} (${blockers})${marker}`);
   }
 
+  const branchExists =
+    (await execCmd("git", ["rev-parse", "--verify", config.integrationBranch], config.repoPath))
+      .exitCode === 0;
+  const preCompletedTickets = branchExists
+    ? await detectCompletedTicketsOnBranch(config.repoPath, ctx.tickets, config.integrationBranch)
+    : new Set<number>(ctx.tickets.filter((t) => t.state === "CLOSED").map((t) => t.number));
+
   let selectedTicket = undefined;
   if (config.ticketNumber !== undefined) {
     selectedTicket = ctx.tickets.find((t) => t.number === config.ticketNumber);
@@ -146,6 +174,9 @@ async function main(): Promise<void> {
       );
     }
     const openBlockers = selectedTicket.blockedBy.filter((blockerNum) => {
+      if (preCompletedTickets.has(blockerNum)) {
+        return false;
+      }
       const blocker = ctx.tickets.find((t) => t.number === blockerNum);
       return blocker !== undefined && blocker.state !== "CLOSED";
     });
@@ -154,7 +185,9 @@ async function main(): Promise<void> {
         `Ticket #${selectedTicket.number} is blocked by open ticket(s): ${openBlockers.map((b) => `#${b}`).join(", ")}`,
       );
     }
-    console.log(`\nSingle-ticket mode: will run only #${selectedTicket.number} (Draft PR stays draft).`);
+    console.log(
+      `\nSingle-ticket mode: will run only #${selectedTicket.number}${config.noPr ? " (no-PR mode)" : " (Draft PR stays draft)"}.`,
+    );
   }
 
   if (config.dryRun) {
@@ -170,6 +203,9 @@ async function main(): Promise<void> {
   const syncDraftPr = async (mergedTicketNumber?: number): Promise<void> => {
     if (mergedTicketNumber !== undefined) {
       completedTickets.add(mergedTicketNumber);
+    }
+    if (config.noPr) {
+      return;
     }
     const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
     draftPrUrl ??= await ensureDraftPr(
@@ -187,22 +223,24 @@ async function main(): Promise<void> {
     );
     const verifyRes = await execCmd("pnpm", ["verify"], config.repoPath);
     const verifyOut = `${verifyRes.stdout}\n${verifyRes.stderr}`;
-    await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
-    if (draftPrUrl !== null) {
-      const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
-      await generateAndApplyPrBody(
-        config.repoPath,
-        config.verifierModels[0]!,
-        config.integrationBranch,
-        ctx,
-        draftPrUrl,
-        [...completedTickets],
-        allComplete,
-        verifyOut,
-      );
+    if (!config.noPr) {
+      await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
+      if (draftPrUrl !== null) {
+        const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+        await generateAndApplyPrBody(
+          config.repoPath,
+          config.verifierModels[0]!,
+          config.integrationBranch,
+          ctx,
+          draftPrUrl,
+          [...completedTickets],
+          allComplete,
+          verifyOut,
+        );
+      }
     }
     console.log(
-      `\nSingle ticket #${selectedTicket.number} complete! Draft PR: ${draftPrUrl ?? "(none)"}`,
+      `\nSingle ticket #${selectedTicket.number} complete!${config.noPr ? " (no-PR mode)" : ` Draft PR: ${draftPrUrl ?? "(none)"}`}`,
     );
     return;
   }
@@ -247,7 +285,7 @@ async function main(): Promise<void> {
     await run({
       name: `spec-${ctx.specNumber}-final-fix`,
       cwd: config.repoPath,
-      agent: createAgent(config.builderModel),
+      agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
       sandbox: createSandbox(),
       hooks: createSandboxHooks(),
       branchStrategy: { type: "head" },
@@ -277,26 +315,35 @@ async function main(): Promise<void> {
     verifyOut = `${verifyOut}\n\n$ pnpm test:e2e\n${e2eOut}`;
   }
 
-  await syncDraftPr();
-  await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
-  if (draftPrUrl !== null) {
-    const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
-    await generateAndApplyPrBody(
-      config.repoPath,
-      config.verifierModels[0]!,
-      config.integrationBranch,
-      ctx,
-      draftPrUrl,
-      [...completedTickets],
-      allComplete,
-      verifyOut,
-    );
-    await markPrReady(config.repoPath, ctx.repoSlug, draftPrUrl);
-    console.log(`\nSpec #${ctx.specNumber} complete! PR ready for review: ${draftPrUrl}`);
+  if (!config.noPr) {
+    await syncDraftPr();
+    await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
+    if (draftPrUrl !== null) {
+      const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+      await generateAndApplyPrBody(
+        config.repoPath,
+        config.verifierModels[0]!,
+        config.integrationBranch,
+        ctx,
+        draftPrUrl,
+        [...completedTickets],
+        allComplete,
+        verifyOut,
+      );
+      await markPrReady(config.repoPath, ctx.repoSlug, draftPrUrl);
+      console.log(`\nSpec #${ctx.specNumber} complete! PR ready for review: ${draftPrUrl}`);
+    }
+  } else {
+    console.log(`\nSpec #${ctx.specNumber} complete! (no-PR mode)`);
   }
 }
 
-main().catch((err: unknown) => {
-  console.error("\nOrchestrator failed:", err);
-  process.exit(1);
-});
+const isDirectEntry =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isDirectEntry) {
+  main().catch((err: unknown) => {
+    console.error("\nOrchestrator failed:", err);
+    process.exit(1);
+  });
+}

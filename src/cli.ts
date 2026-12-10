@@ -11,12 +11,15 @@ export interface CliConfig {
   readonly builderMaxIterations: number;
   readonly concurrency: number;
   readonly dryRun: boolean;
+  readonly builderShellOnly: boolean;
+  readonly noPr: boolean;
+  readonly resumeTicket: boolean;
 }
 
 const USAGE =
   "Usage: pnpm run:spec -- --repo <path> --spec <issue-number> [--ticket <issue-number>] " +
   "[--integration <branch>] [--builder <model>] [--verifiers <m1,m2>] " +
-  "[--max-rounds 4] [--builder-iterations 5] [--concurrency 3] [--dry-run]";
+  "[--max-rounds 4] [--builder-iterations 5] [--concurrency 3] [--builder-shell-only] [--resume-ticket] [--no-pr] [--dry-run]";
 
 const DEFAULT_VERIFIER_MODELS = [
   "opencode-go/hy4-flash",
@@ -54,6 +57,9 @@ function parsePositiveInt(raw: string | undefined, fallback: number, flagName: s
 export function parseCliArgs(argv: readonly string[]): CliConfig {
   const flags = new Map<string, string>();
   let dryRun = false;
+  let builderShellOnly = false;
+  let noPr = false;
+  let resumeTicket = false;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -62,6 +68,18 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     }
     if (arg === "--dry-run") {
       dryRun = true;
+      continue;
+    }
+    if (arg === "--builder-shell-only") {
+      builderShellOnly = true;
+      continue;
+    }
+    if (arg === "--no-pr") {
+      noPr = true;
+      continue;
+    }
+    if (arg === "--resume-ticket") {
+      resumeTicket = true;
       continue;
     }
     if (!arg.startsWith("--")) {
@@ -102,5 +120,8 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     ),
     concurrency: parsePositiveInt(flags.get("concurrency"), 3, "concurrency"),
     dryRun,
+    builderShellOnly,
+    noPr,
+    resumeTicket,
   };
 }

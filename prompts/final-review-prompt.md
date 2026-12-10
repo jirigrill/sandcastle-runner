@@ -31,6 +31,17 @@ Read `AGENTS.md`, `GLOSSARY.md`, and `{{SKILLS_DIR}}/code-review/SKILL.md`. Insp
 - Security issues, memory leaks, or missing edge-case coverage
 - Minimality & abstraction quality: challenge whether the same functionality can be achieved with fewer lines of code, cleaner abstractions, and a smaller diff without dead code, duplicated logic, or unnecessary indirection
 
+# ADVERSARIAL REVIEW DISCIPLINE (Staff+ Standard)
+
+1. **No Filler / No Lint:** Do NOT report formatting, stylistic preferences, naming nitpicks, generic "add more tests" requests, or unreachable hypotheticals. Report only concrete, blocking defects.
+2. **Verify Before Claiming (Self-Falsification):** Before reporting ANY defect, actively try to disprove it by reading actual callers, TypeScript types, config files, and tests in the repo. Never claim a bug from the diff alone without verifying how surrounding code calls or guards it.
+3. **Trace Across Boundaries:** Trace data and control flow across every external, network, and runtime boundary — including external I/O errors, non-2xx/404 responses, partial or malformed payloads, timeouts/abort races, timezone & UTC/date rollovers (e.g., midnight UTC vs local date or upstream publication lag), and teardown lifecycles.
+4. **Concrete Failure Trace:** Every item in `"issues"` MUST include:
+   - exact `file:line` reference,
+   - concrete execution sequence (trigger/input/state -> failing behavior), and
+   - minimal safe fix.
+   If you cannot construct a verified failure trace after inspecting the code, drop the finding.
+
 # OUTPUT FORMAT
 
 Return your verdict as valid JSON inside `<review>` tags matching:
