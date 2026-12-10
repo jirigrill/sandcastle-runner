@@ -128,19 +128,31 @@
 
 *Pozn.: Provést čistě na `main` před založením větve pro Run 2, aby Run 2 startoval s novými guardrails.*
 
-- [ ] **2.1 (`M1`) Audit `AGENTS.md` → mechanická pravidla do ESLintu**
+- [x] **2.1 (`M1`) Audit `AGENTS.md` → mechanická pravidla do ESLintu**
   - V [eslint.config.js](file:///Users/jirigrill/Developer/mountain-panorama/eslint.config.js):
     - Přidat `no-restricted-globals` (`fetch`) a `no-restricted-properties` (`Math.random`) pro `src/viewer/**/*.ts` a `src/api/**/*.ts`.
     - Rozšířit `local/no-silent-catch` i na prázdné `.catch(() => {})`, `.catch(() => undefined)` a `catch` bloky obsahující pouze prázdný `return;`.
     - Zablokovat `eslint-disable` komentáře deterministicky (custom lint rule / gate).
   - Zkrátit [AGENTS.md](file:///Users/jirigrill/Developer/mountain-panorama/AGENTS.md): smazat pravidla, která teď vynucuje ESLint / `ticket-pipeline.ts`, i duplicitní seznam testů/skriptů; ponechat jen neredukovatelný kontext a pointery (vč. `tests/e2e/` a `CODING_STANDARDS.md`).
-- [ ] **2.2 (`M2`) Minimální CI guardrail**
+- [x] **2.2 (`M2`) Minimální CI guardrail**
   - Přidat `.github/workflows/verify.yml` spouštějící `pnpm verify` na push/PR.
-- [ ] **2.3 (`M3`) Property-Based Testing (`fast-check`) + `CODING_STANDARDS.md`**
+- [x] **2.3 (`M3`) Property-Based Testing (`fast-check`) + `CODING_STANDARDS.md`**
   - Přidat `fast-check` do `devDependencies` v [package.json](file:///Users/jirigrill/Developer/mountain-panorama/package.json).
   - Vytvořit stručný `CODING_STANDARDS.md` (čtou ho primárně Verifieři, neplní kontext Builderu) s judgement-call pravidly + požadavkem na **seeded `fast-check` property testy pro stavové automaty a parsery** (`Soundtrack`, `Viewer`/`StreamHealth`, ČHMÚ parser/datum) při zachování 100 % determinismu a offline běhu `pnpm verify`.
-- [ ] **2.4 Ověření `mountain-panorama`**
+- [x] **2.4 Ověření `mountain-panorama`**
   - Spustit `pnpm verify` na `main` a ověřit, že vše prochází čistě.
+
+#### Výsledky validací Fáze 2 (`mountain-panorama@4db4bdb` na `main`)
+
+| Změna | Typ validace | Výsledek | Klíčové pozorování |
+|---|---|---|---|
+| **`M1`** `no-restricted-globals` / `no-restricted-properties` | Negativní ESLint smoke test (`src/viewer/`, `src/api/`) | **PASS** | `fetch` blokován pravidlem `no-restricted-globals`, `Math.random` (i `globalThis.fetch`/`window.fetch`) pravidlem `no-restricted-properties` v obou adresářích. |
+| **`M1`** `local/no-silent-catch` | Negativní ESLint smoke test (3 varianty) | **PASS** | `.catch(() => {})`, `.catch(() => undefined)` i `catch { return; }` všechny selhaly s `local/no-silent-catch`. |
+| **`M1`** `local/no-eslint-disable` + `noInlineConfig` | Negativní ESLint smoke test (3 varianty) | **PASS** | `// eslint-disable-next-line`, `/* eslint-disable */` i `// eslint-disable-line` selhaly s `local/no-eslint-disable` a díky `noInlineConfig: true` nedokázaly potlačit `@typescript-eslint/no-explicit-any`. |
+| **`M1`** Zkrácení `AGENTS.md` | Audit diffu | **PASS** | Odstraněna mechanická pravidla i duplicitní seznam skriptů/testů (32 → 21 řádků); ponechán neredukovatelný kontext a pointery vč. `CODING_STANDARDS.md` a `tests/e2e/`. |
+| **`M2`** `.github/workflows/verify.yml` | Kontrola workflow definice | **PASS** | Spouští `pnpm install --frozen-lockfile` a `pnpm verify` na `push` a `pull_request` (Node 22, pnpm 10). |
+| **`M3`** `fast-check` + `CODING_STANDARDS.md` | Instalace + audit dokumentu | **PASS** | Přidán `fast-check@4.11.0` do `devDependencies` (aktualizován `pnpm-lock.yaml`); vytvořen stručný `CODING_STANDARDS.md` s judgement-call pravidly a požadavkem na seeded `fast-check` property testy. |
+| **`2.4`** Celkové ověření `main` | `pnpm verify` (offline) | **PASS** | `tsc --noEmit`, `eslint . --max-warnings 0` a `vitest run` (4/4 testů za 169 ms) prošly za **1.96 s** total, 0 síťových volání; `integration/spec-15` a `baseline/spec-15-run1` nedotčeny. |
 
 ---
 
