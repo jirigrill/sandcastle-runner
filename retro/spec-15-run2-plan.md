@@ -106,8 +106,21 @@
 | **Verifieři — Tool calls** | 26 | 65 (`read:35, shell:21, grep:8, execute:1`) | +150.0 % *(hlubší self-falsification & trace)* |
 | **Verdikt & kvalita** | `approved=true` (přehlédl `emitHealth` regresi) | **`approved=false` (1 true positive, 0 false positives)** | zachycena reálná UI regrese `#17` |
 
-- **Poznámka k confounderům:** Na `#19` běžel v Run 1 i v `R5` mikro-testu shodný pár `hy4-flash` + `qwen3.8-flash` (přímé srovnání bez modelového confounderů). Na `#20` běžel v Run 1 pár `glm-5.3-flash` + `hy4-flash` (bez debaty), zatímco v `R5` mikro-testu běžel cílový pár `hy4-flash` + `qwen3.8-flash` a navíc se oprávněně spustila debata + konsenzus kvůli odhalené regresi `emitHealth` (`src/viewer/viewer.ts:690-700`).
-- **Verdikt Fáze 1:** **PONECHAT všechny změny `R1`–`R5` a `S1` pro Run 2.** Deterministické guardrails (`R1`–`R4`) i `S1` prošly bez výhrad; `R5` prokazatelně zvýšil hloubku boundary-tracingu (zachytil jak UTC-midnight 502 okno na `#19`, tak reálnou `Overlay` identity regresi na `#20`) při **0 false positives** a na přímo srovnatelném `#19` snížil uncached tokeny o **-47.7 %** a počet tool calls o **-25.3 %** díky eliminaci zbytečné debaty.
+##### Kontrolní 1:1 srovnání `R5` promptu bez modelového confounderů — `#20` (`qwen3.8-flash` vs. `qwen3.8-flash`)
+
+| Rozsah / Metrika | Run 1 prompt (`54328ad`, `qwen3.8-flash`) | `R5` prompt (`qwen3.8-flash`, 1. kolo) | Delta |
+|---|---:|---:|---:|
+| **Kola / Sessions** | 1V / 1 | 1V / 1 | 0 |
+| **Verifier (`qwen3.8-flash`) — čas** | 3.63 m (217.9 s) | 8.87 m (531.9 s) | +144.1 % |
+| **Verifier — Total tokens** | 0.40M | 0.82M | +104.4 % |
+| **Verifier — Uncached tokens** | 152.2k | 248.4k | +63.2 % |
+| **Verifier — Output / Reasoning** | 15.4k / 0.0k | 23.6k / 0.0k | +53.5 % / — |
+| **Verifier — Cache read** | 0.25M | 0.58M | +129.4 % |
+| **Verifier — Tool calls** | 15 (`read:10, shell:5`) | 21 (`read:12, shell:8, grep:1`) | +40.0 % |
+| **Verdikt & kvalita** | `approved=true` (přehlédl `emitHealth` regresi) | **`approved=false` (1 true positive, 0 false positives)** | **efekt čistě `R5` promptu** |
+
+- **Poznámka k confounderům:** Na `#19` běžel v Run 1 i v `R5` mikro-testu shodný pár `hy4-flash` + `qwen3.8-flash`. Na `#20` měl původní Run 1 pár `glm-5.3-flash` + `hy4-flash` modelový confounder, proto byl doplněn kontrolní 1:1 běh `qwen3.8-flash` se starým Run 1 promptem (`54328ad`) nad stejným commitem `a73d04b` — ten `emitHealth` regresi **přehlédl** (`approved=true`), čímž je potvrzeno, že rozdíl udělal skutečně **`R5` prompt** (za cenu +40 % tool calls / +63 % uncached tokenů na hlubší cross-boundary trace).
+- **Verdikt Fáze 1:** **PONECHAT všechny změny `R1`–`R5` a `S1` pro Run 2.** Deterministické guardrails (`R1`–`R4`) i `S1` prošly bez výhrad; `R5` v kontrolovaném 1:1 srovnání prokazatelně zvýšil schopnost odhalovat cross-boundary defekty (zachytil jak UTC-midnight 502 okno na `#19`, tak reálnou `Overlay` identity regresi na `#20`, kterou stejný model se starým promptem minul) při **0 false positives**.
 
 ---
 
