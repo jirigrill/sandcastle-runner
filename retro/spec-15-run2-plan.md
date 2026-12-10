@@ -170,9 +170,9 @@
 
 ## Fáze 3 — Upgrade globálních skillů (`S1`, `S2`)
 
-- [ ] **3.1 (`S1` část 2) Upgrade `/Users/jirigrill/.agents/skills/pr/SKILL.md`**
+- [x] **3.1 (`S1` část 2) Upgrade `/Users/jirigrill/.agents/skills/pr/SKILL.md`**
   - Doplnit pravidla pro velké / spec-level PR (>500 řádků nebo multi-ticket): 2–3větý úvodní kontext, povinný doprovodný text ke každému vizuálu/diagramu, mapování požadavků → důkaz + limity ověření v `Evidence`, zohlednění binárních assetů v git historii v `Merge Danger`.
-- [ ] **3.2 (`S2`) Vlastní živý playbook v `retro` skillu**
+- [x] **3.2 (`S2`) Vlastní živý playbook v `retro` skillu**
   - Vytvořit `/Users/jirigrill/.agents/skills/retro/CUSTOM_PLAYBOOK.md` — dynamický katalog ověřených metod a nálezů z praxe i z internetu (pro opakované využití v budoucích `/retro` sessions):
     1. *Prose → Executable Guardrail Audit* (inventura `.md` souborů, přesun mechanických pravidel do lintu/typů/gatu, mazání duplicitního textu).
     2. *Adversarial Staff+ Review* (self-falsification, no filler/lint, cross-boundary & external I/O / UTC rollover trace, concrete failure trace).
@@ -182,6 +182,14 @@
     6. *Experimental Hygiene & Isolated Change Validation pro A/B běhy* (z `@copyconstruct` gistu + praxe Run 2): **každou změnu z retra nejprve validovat izolovaně cíleným testem** (unit/smoke test pro deterministické změny, levný izolovaný mikro-test proti reálnému repro commitu pro promptové/modelové změny), a teprve potom testovat celý balík end-to-end; vždy mít předem stanovený minimální efekt/práh, path check z logů před měřením, neměnit harness uprostřed běhu a nezahazovat selhání způsobená testovaným systémem.
     7. *Watchlist externích nástrojů pro větší / ne-TS repa* (z `@leostera`): `semguard` (`semguard.leostera.dev` — deterministické `.md` guardrails v polyglot repozitářích bez vlastního AST linteru) a `git-twig` (`twig.leostera.dev` — APFS CoW worktrees pro velká monorepa).
   - Přidat 1 čistý odkaz z `/Users/jirigrill/.agents/skills/retro/SKILL.md` na `CUSTOM_PLAYBOOK.md` (snadno udržitelný i při upstream aktualizaci `retro` skillu).
+
+#### Výsledky validací Fáze 3 (`S1`, `S2`)
+
+| Změna | Typ validace | Výsledek | Klíčové pozorování |
+|---|---|---|---|
+| **`S1`** `/Users/jirigrill/.agents/skills/pr/SKILL.md` | Audit 4 prvků + shoda s `pr-body-prompt.md` + dry-check proti Run 1 PR #28 (`main..baseline/spec-15-run1`) | **PASS** | Všechny 4 prvky (2–3větý úvodní kontext, doprovodný text ke všem vizuálům, Spec→důkaz + limity ověření v `Evidence`, binární assety v git historii v `Merge Danger`) jsou pokryté a 100 % konzistentní s `pr-body-prompt.md` (`+6` řádků, celkem 176 řádků / 683 slov). Dry-check nad PR #28 (`80 files, +8861/-789`, 9 binárních assetů vč. 4× `public/audio/*.mp3`) přímo spouští pravidla pro velká PR i binární assety. |
+| **`S2`** `retro/CUSTOM_PLAYBOOK.md` + odkaz v `retro/SKILL.md` | Audit struktury, odkazu, pokrytí 7 metod a délky | **PASS** | `retro/SKILL.md` má 1 čistý řádkový odkaz (`+1` řádek, celkem 45 řádků); `CUSTOM_PLAYBOOK.md` je kompaktní (**42 řádků / 639 slov**, bez bloatu) a pokrývá všech 7 metod včetně empirických nálezů z Fází 0–2 (`shell`-only `-31.1 %` tok, `R5` 1:1 kontrola `qwen3.8-flash`, mutation testing & structure-aware `fast-check`, izolace proti git-history leakage přes `--single-branch` klon). |
+| **Chezmoi / git stav** | `chezmoi status` & `chezmoi managed` | **INFO** | `/Users/jirigrill/.agents/skills` není samostatné git repo, ale je spravováno přes `chezmoi` (`~/.local/share/chezmoi/dot_agents/skills/`). `pr/SKILL.md` a `retro/SKILL.md` jsou sledované (aktuálně `MM`), nový `retro/CUSTOM_PLAYBOOK.md` není v `ADOPT_ROOTS` — pro synchronizaci je potřeba `chezmoi add ~/.agents/skills/retro/CUSTOM_PLAYBOOK.md`. |
 
 ---
 
