@@ -154,6 +154,18 @@
 | **`M3`** `fast-check` + `CODING_STANDARDS.md` | Instalace + audit dokumentu | **PASS** | Přidán `fast-check@4.11.0` do `devDependencies` (aktualizován `pnpm-lock.yaml`); vytvořen stručný `CODING_STANDARDS.md` s judgement-call pravidly a požadavkem na seeded `fast-check` property testy. |
 | **`2.4`** Celkové ověření `main` | `pnpm verify` (offline) | **PASS** | `tsc --noEmit`, `eslint . --max-warnings 0` a `vitest run` (4/4 testů za 169 ms) prošly za **1.96 s** total, 0 síťových volání; `integration/spec-15` a `baseline/spec-15-run1` nedotčeny. |
 
+##### Mikro-benchmark Fáze 2 (`M1` retrospektivní replay + `M3` PBT & Mutation Testing na `#19`)
+
+| Rozsah / Metrika | Výsledek | Klíčové pozorování |
+|---|---|---|
+| **`M1` Retrospektivní ESLint replay (`0a78a88`)** | **0 chyb / 0 varování** | Nový `eslint.config.js` má **0 false positives** napříč celým Run 1 kódem (vč. `src/main.ts:48` `rng: Math.random` a neprázdných `.catch()` v `Soundtrack`). |
+| **`M3` Spontánní PBT adopce (`#19`, `e743de5`)** | **PASS (2 properties, `seed: 42`, `numRuns: 100`)** | Builder (`deepseek-v4.1-flash`, `shell`-only) bez změny ticketu `#19` spontánně vytvořil `tests/api-conditions.property.test.ts` jen na základě `AGENTS.md` → `CODING_STANDARDS.md` + `fast-check`. |
+| **`M3` Verify latency budget** | **40 ms** PBT / **228 ms** Vitest / **4.51 s** `pnpm verify` | 200 property běhů přidalo jen 40 ms; offline `<5s` budget zachován. |
+| **`M3` Mutation Kill Rate (8 cílených mutantů na `src/api/conditions.ts`)** | Unit: **4/8 (50 %)** · PBT: **3/8 (38 %)** · Kombinace: **4/8 (50 %)** | Zabity `M1` (non-object JSON), `M5` (date +1d), `M8` (extra key) + unit `M7` (stale metric). **Přežily `M2` (`NaN`/`Infinity`), `M3` (non-array `values`), `M4` (non-array row), `M6` (code >99)** — slepý `fc.jsonValue()` téměř nikdy nevygeneruje vnořenou ČHMÚ obálku `{ data: { data: { values: [...] } } }`. |
+| **Kritický nález A/B hygieny (Git-History Leakage)** | **KONTAMINACE ODHALENA** | Builder v `shell`-only režimu spustil `git log --all` a `git show bf24482:...` a zkopíroval Run 1 řešení z `origin/integration/spec-15` (čas 4.1 min není platný pro srovnání rychlosti; mutation test zůstává 100 % platný, protože izoluje čistý přínos `property.test.ts` nad shodným `src/api/conditions.ts`). **Nutný fix před Run 2 (bod 4.1):** spouštět Run 2 v čistém `--single-branch` klonu `main` bez `integration/spec-15`, `baseline/spec-15-run1` a `ticket/*` refs v `.git`. *(Verifier kolo narazilo na 600 s `AgentIdleTimeoutError`.)* |
+
+- **Verdikt mikro-benchmarku Fáze 2:** `M1` má **0 false positives** na celém Run 1; `M3` má **100 % spontánní adopci** a minimální latenci (**40 ms**), ale mutation testing odhalil, že samotné `fc.jsonValue()` nestačí — pro maximální přínos PBT je vhodné v `CODING_STANDARDS.md` výslovně vyžadovat **structure-aware generátory** (ne jen slepý `fc.jsonValue()`). Největší praktický přínos benchmarku: včasné odhalení **git-history leakage** před spuštěním Run 2.
+
 ---
 
 ## Fáze 3 — Upgrade globálních skillů (`S1`, `S2`)
@@ -178,6 +190,7 @@
 - [ ] **4.1 A/B hygiena zadání & tagy**
   - Zaznamenat stav zadání do manifestu Run 2: `#18` zůstává v aktuálním znění (shodné s dokončenou částí Run 1), `#19` zůstává beze změny (testujeme, zda `R5` + `M3` samy odhalí live ČHMÚ UTC-rollover 502 bug).
   - V obou repozitářích commitnout všechny změny z Fází 1–2 a vytvořit tag `experiment/spec-15-run2-start`.
+  - **Izolace proti git-history leakage (nález z Fáze 2):** Run 2 spustit v samostatném čistém `--single-branch` klonu `main` (bez `integration/spec-15`, `origin/integration/spec-15`, `baseline/spec-15-run1` a `ticket/*` refs v `.git`), aby `shell`-only Builder nemohl číst Run 1 řešení přes `git log --all` / `git show`.
 - [ ] **4.2 Spuštění Run 2**
   - Spustit `sandcastle-runner` nad Spec #15 z `main` na nové integrační větvi (např. `integration/spec-15-run2`, aby PR #28 / `integration/spec-15` zůstalo nedotčené).
   - **Pravidlo čistoty běhu:** během Run 2 neupravovat `sandcastle-runner` ani prompty; případné selhání/timeout nezahazovat, ale klasifikovat a započítat do výsledku Run 2.
