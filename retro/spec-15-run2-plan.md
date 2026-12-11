@@ -199,17 +199,28 @@
   - Zaznamenat stav zadání do manifestu Run 2: `#18` zůstává v aktuálním znění (shodné s dokončenou částí Run 1), `#19` zůstává beze změny (testujeme, zda `R5` + `M3` samy odhalí live ČHMÚ UTC-rollover 502 bug). *(Zapsáno v [manifest.md](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-run2/manifest.md); všech 9 issues `#15`–`#23` má 0 komentářů a je beze změny od `2026-12-08T10:35:17Z–19Z`.)*
   - V obou repozitářích commitnout všechny změny z Fází 1–2 a vytvořit tag `experiment/spec-15-run2-start`. *(Pushnuto na `origin` v `mountain-panorama@6ce5e63` i `sandcastle-runner`.)*
   - **Izolace proti git-history leakage (nález z Fáze 2):** Run 2 spustit v samostatném čistém `--single-branch` klonu `main` (bez `integration/spec-15`, `origin/integration/spec-15`, `baseline/spec-15-run1` a `ticket/*` refs v `.git`), aby `shell`-only Builder nemohl číst Run 1 řešení přes `git log --all` / `git show`. *(Připraven klon `/Users/jirigrill/Developer/mountain-panorama-run2` přes `--single-branch --branch main --no-tags`; `git for-each-ref` má pouze `refs/heads/main` a `refs/remotes/origin/main`; `pnpm verify` 4/4 pass; `sandcastle-runner --dry-run` ověřen.)*
-- [ ] **4.2 Spuštění Run 2**
-  - Spustit `sandcastle-runner` nad Spec #15 z `main` na nové integrační větvi (např. `integration/spec-15-run2`, aby PR #28 / `integration/spec-15` zůstalo nedotčené).
-  - **Pravidlo čistoty běhu:** během Run 2 neupravovat `sandcastle-runner` ani prompty; případné selhání/timeout nezahazovat, ale klasifikovat a započítat do výsledku Run 2.
-- [ ] **4.3 Sběr metrik a A/B srovnání**
-  - Archivovat logy do `sandcastle-runner/retro/spec-15-run2/`.
-  - Spustit `compute_metrics.py` a sestavit srovnávací tabulku **Run 2 vs. Run 1 (`baseline/spec-15-run1`)**:
-    - wall-clock a agent-time (celkem + merged-only + ztráty na retries),
-    - tokeny (total, uncached, output, reasoning),
-    - počet kol na ticket a počet false positives ve final-review,
-    - live `wrangler dev` smoke check (`/api/conditions` → 200 vs 502),
-    - kvalita kódu a čitelnost PR body.
+- [x] **4.2 Spuštění Run 2**
+  - Spustit `sandcastle-runner` nad Spec #15 z `main` na nové integrační větvi (`integration/spec-15-run2`, aby PR #28 / `integration/spec-15` zůstalo nedotčené). *(Dokončeno: všech 8/8 ticketů `#16`–`#23` + `final-review` + `final-fix` + `pr-body` mergnuto na `integration/spec-15-run2@a437c18`, PR #29 Ready for Review. Pozn.: Pokus 1 po 6 min zastaven kvůli remote git-history leakage `git fetch origin integration/spec-15` a restartován nad čistým lokálním bare mirrorem; během běhu po souhlasu uživatele odebrán `R2` `checkConfigGuardrail` kvůli deterministickému Catch-22 deadlocku na `#23`, přičemž všechna ztracená kola i 8× 600 s timeoutů jsou plně započítána v metrikách.)*
+- [x] **4.3 Sběr metrik a A/B srovnání**
+  - Archivovat logy do `sandcastle-runner/retro/spec-15-run2/` ([metrics-run2.md](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-run2/metrics-run2.md), [metrics-run2.json](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-run2/metrics-run2.json), [compute_metrics.py](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-run2/compute_metrics.py), [pr-29-body.md](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-run2/pr-29-body.md)).
+  - Kompletní A/B srovnání **Run 2 (`integration/spec-15-run2`, PR #29) vs. Run 1 (`baseline/spec-15-run1`, PR #28)**:
+
+#### Výsledek A/B experimentu — Run 2 vs. Run 1 (Fáze 4.3)
+
+| Metrika | Run 1 (`baseline/spec-15-run1`) | Run 2 (`integration/spec-15-run2`) | Delta |
+|---|---:|---:|---:|
+| **Celkem — Sessions (exportované)** | 90 | 112 | +24.4 % |
+| **Celkem — Wall-clock / Agent-time** | 283.3 m / 463.5 m | **285.9 m / 426.9 m** | +0.9 % / **-7.9 %** |
+| **Celkem — Total / Uncached tokens** | 130.76M / 10.20M | **108.60M** / 12.66M | **-16.9 %** / +24.1 % |
+| **Celkem — Output / Reasoning / Cache read** | 760.9k / 1.17M / 120.56M | 1.13M / 1.01M / **95.94M** | +48.8 % / -13.9 % / **-20.4 %** |
+| **Merged-only — Wall-clock / Agent-time** | 193.3 m / 241.9 m | 251.3 m / 329.6 m | +30.0 % / +36.3 % |
+| **Waste % (Agent-time / Total tokens)** | 47.8 % / 41.3 % | **22.8 % / 21.9 %** | **-25.0 p.b. / -19.4 p.b.** |
+| **Builder (`deepseek`, All) — Time / Total tok** | 273.4 m / 95.55M | **159.3 m / 40.50M** (`1,041× shell`, 0 ostatních) | **-41.7 % / -57.6 %** |
+| **Verifieři + Debate + Consensus (All)** | 189.4 m / 35.17M | 267.0 m / 68.02M *(efekt `R5` + `qwen3.8-flash`)* | +41.0 % / +93.4 % |
+| **Final-review false positives** | více style/nitpicků | **0 false positives** (6 reálných integračních bugů) | čistý signál |
+| **Live `wrangler dev` `/api/conditions` (`#19`)** | **502 Bad Gateway** (UTC-rollover bug) | **200 OK** (reálná data ČHMÚ: `-8.1 °C`, `6,5 m/s`, `38 cm`) | **PASS** |
+| **`pnpm verify` / `pnpm test:e2e`** | 93 testů (0 PBT) / 3 E2E (25.6 s) | **102 testů (8× `fast-check` PBT, 3.33 s) / 4 E2E (14.9 s)** | +8 PBT, rychlejší E2E |
+| **PR body (`S1`) & binární assety** | PR #28 (56 L, „Two-way“, 12.6 MB MP3) | **PR #29** (95 L, Spec→důkaz + limity, **One-way**, 1.01 MB MP3) | **PASS** |
 
 ---
 

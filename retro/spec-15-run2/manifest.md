@@ -46,3 +46,10 @@ pnpm --dir /Users/jirigrill/Developer/sandcastle-runner run:spec -- \
   --integration integration/spec-15-run2 \
   --builder-shell-only
 ```
+
+## Execution Record & Deviations (2026-12-10 → 2026-12-11)
+
+- **Final result:** `integration/spec-15-run2` (`mountain-panorama@a437c18`, PR #29 Ready for Review, 8/8 tickets merged, `pnpm verify` 102/102 in 3.33 s, `pnpm test:e2e` 4/4 in 14.9 s, live `wrangler dev` `/api/conditions` → HTTP 200 OK).
+- **Deviation 1 — Attempt 1 aborted (Remote Git-History Leakage):** At +6 min, `#16` R1 `shell`-only Builder ran `git ls-remote --heads origin` and `git fetch origin integration/spec-15` from GitHub, copying Run 1 verbatim. Attempt 1 was aborted and archived under `aborted-attempt-1-remote-leakage/`. With user approval, `mountain-panorama-run2` was recreated from a clean local bare mirror (`/Users/jirigrill/Developer/mountain-panorama-run2-origin.git`, containing only `main`, `research/*`, `prototype/*`, `docs/v1-planning-foundation`; `pushurl` pointed to GitHub with `GH_REPO=jirigrill/mountain-panorama`). Zero leakage verified in Clean Run 2.
+- **Deviation 2 — `R2` (`checkConfigGuardrail`) removed mid-run with user approval:** `#23` exhausted all 4 rounds in a deterministic Catch-22 (`R2` blocked `"deploy"` in `package.json#scripts` because the ticket text lacked the literal string `"package.json"`, while Verifiers rejected R3 when `"deploy"` was removed; `#22` `"test:e2e"` faced the same deadlock). After explicit user approval, `checkConfigGuardrail` was removed from `src/ticket-pipeline.ts` so `#22`, `#23`, `final-review`, and `pr-body` could complete. All 4 wasted `#23` rounds (34.2 m wall, 5.99M tokens) remain fully counted in `metrics-run2.json` / `metrics-run2.md`.
+- **Resumes & timeouts:** 8× `AgentIdleTimeoutError (600 s)` across `#18`, `#19`, `#20`, `#22` + 1× orphaned port 4173 conflict before final `pnpm test:e2e`. Resumed with `R4` (`--resume-ticket`), cutting overall waste from 47.8 % (Run 1) to 22.8 % (Run 2).

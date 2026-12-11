@@ -13,93 +13,6 @@ import {
 import { type AsyncMutex, execCmd, isAheadOf, mustExec } from "./shell.js";
 import { type ReviewResult, runConsensusReview } from "./verifier.js";
 
-const PROTECTED_CONFIG_FILES = [
-  "tsconfig.json",
-  "eslint.config.js",
-  "vitest.config.ts",
-] as const;
-
-function escapeRegex(literal: string): string {
-  return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-function ticketExplicitlyMentions(ticketText: string, fileName: string): boolean {
-  const pattern = new RegExp(`(?:^|[^a-zA-Z0-9._-])${escapeRegex(fileName)}(?:$|[^a-zA-Z0-9._-])`, "i");
-  return pattern.test(ticketText);
-}
-
-function extractPackageScripts(rawJson: string | null): Record<string, string> {
-  if (rawJson === null) {
-    return {};
-  }
-  try {
-    const parsed: unknown = JSON.parse(rawJson);
-    if (typeof parsed !== "object" || parsed === null || !("scripts" in parsed)) {
-      return {};
-    }
-    const scripts = (parsed as { scripts?: unknown }).scripts;
-    if (typeof scripts !== "object" || scripts === null) {
-      return {};
-    }
-    const out: Record<string, string> = {};
-    for (const [k, v] of Object.entries(scripts as Record<string, unknown>)) {
-      if (typeof v === "string") {
-        out[k] = v;
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function scriptsEqual(a: Record<string, string>, b: Record<string, string>): boolean {
-  const keysA = Object.keys(a).sort();
-  const keysB = Object.keys(b).sort();
-  if (keysA.length !== keysB.length) {
-    return false;
-  }
-  return keysA.every((k, idx) => k === keysB[idx] && a[k] === b[k]);
-}
-
-export async function checkConfigGuardrail(
-  worktreePath: string,
-  baseSha: string,
-  changedFiles: readonly string[],
-  ticketText: string,
-): Promise<string | null> {
-  const violations: string[] = [];
-
-  for (const file of PROTECTED_CONFIG_FILES) {
-    if (changedFiles.includes(file) && !ticketExplicitlyMentions(ticketText, file)) {
-      violations.push(`\`${file}\` was modified without explicit authorization in the ticket.`);
-    }
-  }
-
-  if (changedFiles.includes("package.json") && !ticketExplicitlyMentions(ticketText, "package.json")) {
-    const basePkg = await execCmd("git", ["show", `${baseSha}:package.json`], worktreePath);
-    const headPkg = await execCmd("git", ["show", "HEAD:package.json"], worktreePath);
-    const baseScripts = extractPackageScripts(basePkg.exitCode === 0 ? basePkg.stdout : null);
-    const headScripts = extractPackageScripts(headPkg.exitCode === 0 ? headPkg.stdout : null);
-    if (!scriptsEqual(baseScripts, headScripts)) {
-      violations.push(
-        "`package.json` (`scripts` section) was modified without explicit authorization in the ticket.",
-      );
-    }
-  }
-
-  if (violations.length === 0) {
-    return null;
-  }
-
-  return [
-    "Deterministic config-guardrail failed (unauthorized config/script modification):",
-    ...violations.map((v) => `- ${v}`),
-    "",
-    "Revert unauthorized changes to protected config files / package.json scripts and commit cleanly.",
-  ].join("\n");
-}
-
 export function buildFeedbackBlock(round: number, feedback: string | null): string {
   if (round < 2 || feedback === null) {
     return "";
@@ -136,7 +49,7 @@ export async function runDeterministicGates(
   worktreePath: string,
   branch: string,
   baseSha: string,
-  ticketText: string,
+  _ticketText?: string,
 ): Promise<string | null> {
   const dirty = await mustExec("git", ["status", "--porcelain"], worktreePath);
   if (dirty.length > 0) {
@@ -156,16 +69,6 @@ export async function runDeterministicGates(
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.length > 0);
-
-  const configGuardrailFailure = await checkConfigGuardrail(
-    worktreePath,
-    baseSha,
-    changedFiles,
-    ticketText,
-  );
-  if (configGuardrailFailure !== null) {
-    return configGuardrailFailure;
-  }
 
   if (changedFiles.includes("package.json") || changedFiles.includes("pnpm-lock.yaml")) {
     const installRes = await execCmd("pnpm", ["install", "--ignore-scripts"], worktreePath);
