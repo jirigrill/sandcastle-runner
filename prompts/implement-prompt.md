@@ -47,6 +47,12 @@ Otherwise (Round 1), use Red-Green-Refactor (TDD):
 3. REPEAT until every Acceptance Criterion of ticket #{{TASK_ID}} is satisfied.
 4. REFACTOR while keeping tests green — aim for the smallest, cleanest diff that fully satisfies every Acceptance Criterion (no dead code, no duplicated logic, no premature or unused abstractions).
 
+Before committing Round 1, run a quick pre-flight self-check on your diff:
+- **Generators & tests:** If you added property-based tests, verify structure-aware generators actually hit non-trivial branches (not only vacuous/empty cases).
+- **External I/O boundaries:** Trace rollovers, non-2xx/404 responses, timeouts, aborts, and response body cancellation/consumption so no sockets or promises leak.
+- **Lifecycle & teardown:** Check that every timer, interval, abort controller, and event listener is torn down cleanly on transitions, retries, and dispose/unmount.
+- **Boundary & AC check:** Re-read every Acceptance Criterion and verify edge/error inputs and zero out-of-scope edits.
+
 # FEEDBACK LOOPS
 
 Before committing, run `pnpm verify` (and `pnpm test:e2e` if this ticket introduces or updates Playwright E2E tests) and ensure it passes with zero errors and zero warnings.

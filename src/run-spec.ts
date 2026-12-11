@@ -21,9 +21,9 @@ import {
   createSandboxHooks,
 } from "./sandbox.js";
 import { runDagScheduler } from "./scheduler.js";
-import { AsyncMutex, execCmd, mustExec } from "./shell.js";
+import { AsyncMutex, cleanupOrphanedRepoProcesses, execCmd, mustExec } from "./shell.js";
 import { runTicketPipeline } from "./ticket-pipeline.js";
-import { runConsensusReview } from "./verifier.js";
+import { DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS, runConsensusReview } from "./verifier.js";
 
 export function formatPlaywrightCacheWarning(
   cacheDir: string = PLAYWRIGHT_CACHE_DIR,
@@ -139,10 +139,10 @@ async function main(): Promise<void> {
   console.log(`Spec #${ctx.specNumber}: ${ctx.specTitle}`);
   console.log(`Repo: ${ctx.repoSlug} (${config.repoPath})`);
   console.log(
-    `Builder: ${config.builderModel}${config.builderShellOnly ? " (shell-only)" : ""} | Verifiers: ${config.verifierModels.join(", ")}`,
+    `Builder: ${config.builderModel}${config.builderShellOnly ? " (shell-only)" : " (full-tools)"} | Verifiers: ${config.verifierModels.join(", ")}`,
   );
   console.log(
-    `Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}${config.resumeTicket ? " | Resume-ticket mode" : ""}${config.noPr ? " | No-PR mode" : ""}`,
+    `Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}${config.resumeTicket ? " | Resume-ticket mode" : " | Fresh-ticket mode"}${config.noPr ? " | No-PR mode" : ""}`,
   );
   const playwrightWarning = formatPlaywrightCacheWarning();
   if (playwrightWarning !== null) {
@@ -268,7 +268,7 @@ async function main(): Promise<void> {
     cwd: config.repoPath,
     verifierModels: config.verifierModels,
     promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
-    idleTimeoutSeconds: 1200,
+    idleTimeoutSeconds: DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
     promptArgs: {
       INTEGRATION_BRANCH: config.integrationBranch,
       SPEC_NUMBER: String(ctx.specNumber),
@@ -310,6 +310,12 @@ async function main(): Promise<void> {
   }
   let verifyOut = `${finalVerify.stdout}\n${finalVerify.stderr}`;
   if (hasScript(config.repoPath, "test:e2e")) {
+    const cleanedPids = await cleanupOrphanedRepoProcesses(config.repoPath);
+    if (cleanedPids.length > 0) {
+      console.log(
+        `Cleaned up ${cleanedPids.length} lingering worktree/preview process(es) before E2E: ${cleanedPids.join(", ")}`,
+      );
+    }
     console.log("Running pnpm test:e2e on integration branch...");
     const e2eOut = await mustExec("pnpm", ["test:e2e"], config.repoPath);
     verifyOut = `${verifyOut}\n\n$ pnpm test:e2e\n${e2eOut}`;

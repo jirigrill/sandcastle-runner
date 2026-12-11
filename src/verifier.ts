@@ -3,6 +3,8 @@ import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { PROMPTS_DIR, createAgent, createSandbox, createSandboxHooks } from "./sandbox.js";
 
+export const DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS = 1200;
+
 export const ReviewSchema = z.object({
   approved: z.boolean(),
   summary: z.string(),
@@ -45,7 +47,7 @@ async function runSingleReview(
   model: string,
   promptFile: string,
   promptArgs: Record<string, string>,
-  idleTimeoutSeconds?: number,
+  idleTimeoutSeconds: number = DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
 ): Promise<ReviewResult> {
   const res = await run({
     name,
@@ -56,7 +58,7 @@ async function runSingleReview(
     hooks: createSandboxHooks(),
     promptFile,
     promptArgs,
-    ...(idleTimeoutSeconds !== undefined ? { idleTimeoutSeconds } : {}),
+    idleTimeoutSeconds,
     output: Output.object({
       tag: "review",
       schema: ReviewSchema,
@@ -75,7 +77,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
     verifierModels,
     promptFile,
     promptArgs,
-    idleTimeoutSeconds,
+    idleTimeoutSeconds = DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
   } = params;
 
   if (verifierModels.length === 0) {
@@ -144,6 +146,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
           SELF_REVIEW: formatReviewBlock(self.model, self.verdict),
           PEER_REVIEWS: peers,
         },
+        idleTimeoutSeconds,
       );
       console.log(
         `${logPrefix} Debate ${idx + 1} (${self.model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
@@ -174,6 +177,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
         .map((r) => formatReviewBlock(r.model, r.verdict))
         .join("\n\n"),
     },
+    idleTimeoutSeconds,
   );
   console.log(
     `${logPrefix} Consensus: approved=${consensus.approved} (${consensus.issues.length} issues) — ${consensus.summary}`,
