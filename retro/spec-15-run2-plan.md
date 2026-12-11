@@ -228,9 +228,7 @@
 
 *Cíl: sepsat ucelený, daty podložený článek z celého cyklu: Baseline Run 1 → Retro & externí zdroje → Izolované mikro-benchmarky (`R7` `shell`-only, `R5` adversarial review, `R1`–`R4`) → Kompletní A/B Run 2 vs. Run 1.*
 
-- [ ] **5.1 Konsolidace dat a příběhu (`sandcastle-runner/retro/spec-15-case-study.md`)**
-  - Posbírat finální srovnávací tabulky z Fází 0, 1.7 a 4.3 (Run 1 baseline vs. izolované mikro-testy vs. Run 2 celý balík).
-  - Vybrat konkrétní ukázky „před a po“ (tool-call profil `shell`-only, chycený vs. přehlédnutý `#19` UTC-rollover bug, waste % na retries, kvalita diffu a PR body).
-  - Uvést metodiku A/B hygieny (předem daný práh, path check, zachycené confoundery jako výměna `glm-5.3-flash` → `qwen3.8-flash`) i externí zdroje/inspirace, které se v praxi osvědčily (a které ne).
-- [ ] **5.2 Draft blog postu**
-  - Připravit čitelnou verzi pro publikaci (jasná narativní linka, tabulky/grafy, konkrétní lessons learned přenositelné do jiných agentních pipeline).
+- [x] **5.1 Konsolidace dat a příběhu (`sandcastle-runner/retro/spec-15-case-study.md`)**
+  - Posbírat finální srovnávací tabulky z Fází 0, 1.7 a 4.3 (Run 1 baseline vs. izolované mikro-testy vs. Run 2 celý balík). *(Hotovo v [spec-15-case-study.md](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-case-study.md) a [spec-15-case-study-charts.json](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-case-study-charts.json).)*
+- [x] **5.2 Draft blog postu**
+  - Připravit čitelnou verzi pro publikaci (jasná narativní linka, tabulky/grafy, konkrétní lessons learned přenositelné do jiných agentních pipeline). *(Hotovo: anglický engineering case-study draft v [spec-15-case-study.md](file:///Users/jirigrill/Developer/sandcastle-runner/retro/spec-15-case-study.md) se 6 `[CHART: <id>]` placeholdery připravenými pro převod na TypeScript stránku s interaktivními grafy.)*

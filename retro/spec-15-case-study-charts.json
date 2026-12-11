@@ -1,0 +1,291 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "meta": {
+    "title": "Sandcastle Runner A/B Benchmark: Spec #15 Run 1 vs. Run 2",
+    "generatedAt": "2026-12-11",
+    "primaryScope": "Excl. #22 (removes one-time Playwright browser cache sandbox precondition)",
+    "pricingSource": "models.dev (opencode-go nominal list rates in USD per 1M tokens)",
+    "pricingRatesPer1M": {
+      "deepseek-v4.1-flash": { "input": 0.15, "output": 0.6, "reasoning": 0.6, "cacheRead": 0.003, "cacheWrite": 0.0 },
+      "hy4-flash": { "input": 0.07, "output": 0.281, "reasoning": 0.281, "cacheRead": 0.003, "cacheWrite": 0.0 },
+      "qwen3.8-flash": { "input": 0.15, "output": 0.47, "reasoning": 0.47, "cacheRead": 0.016, "cacheWrite": 0.2 },
+      "glm-5.3-flash": { "input": 0.15, "output": 0.5, "reasoning": 0.5, "cacheRead": 0.03, "cacheWrite": 0.0 }
+    },
+    "baseline": {
+      "label": "Run 1 (Baseline)",
+      "sessionsAllExcl22": 86,
+      "sessionsMergedExcl22": 49
+    },
+    "treatment": {
+      "label": "Run 2 (Baseline + Improvements)",
+      "sessionsAllExcl22": 106,
+      "sessionsMergedExcl22": 91
+    }
+  },
+  "charts": {
+    "totals-adjusted": {
+      "id": "totals-adjusted",
+      "title": "Run 1 vs. Run 2 Totals (Excluding #22 Sandbox Precondition)",
+      "subtitle": "Tokens dropped 14.1% overall while nominal USD rose 22.4% ($2.38 -> $2.92) due to qwen3.8-flash cache writes",
+      "type": "grouped-bar",
+      "categories": [
+        "All (Excl. #22)",
+        "Merged-only (Excl. #22)"
+      ],
+      "metrics": {
+        "totalTokensM": {
+          "unit": "M tokens",
+          "run1": [119.21, 65.26],
+          "run2": [102.36, 80.96],
+          "deltaPct": [-14.1, 24.1]
+        },
+        "nominalUsd": {
+          "unit": "USD",
+          "run1": [2.38, 1.28],
+          "run2": [2.92, 2.36],
+          "deltaPct": [22.4, 84.9]
+        },
+        "agentTimeMin": {
+          "unit": "min",
+          "run1": [425.64, 204.09],
+          "run2": [404.14, 315.49],
+          "deltaPct": [-5.1, 54.6]
+        },
+        "uncachedTokensM": {
+          "unit": "M tokens",
+          "run1": [9.77, 5.31],
+          "run2": [12.04, 9.93],
+          "deltaPct": [23.2, 87.0]
+        }
+      }
+    },
+    "waste-share": {
+      "id": "waste-share",
+      "title": "Retry & Timeout Waste Share (All Tickets)",
+      "subtitle": "Resumable ticket branches cut discarded agent-time and tokens roughly in half despite 8 overnight timeouts",
+      "type": "stacked-bar-percent",
+      "categories": [
+        "Agent-Time: Run 1",
+        "Agent-Time: Run 2",
+        "Total Tokens: Run 1",
+        "Total Tokens: Run 2",
+        "Nominal USD: Run 1",
+        "Nominal USD: Run 2"
+      ],
+      "series": [
+        {
+          "name": "Productive (Merged-only)",
+          "valuesPct": [52.2, 77.2, 58.7, 78.1, 56.1, 80.7],
+          "rawValues": ["241.9 m", "329.6 m", "76.81M", "84.85M", "$1.41", "$2.46"]
+        },
+        {
+          "name": "Wasted (Retried / Aborted)",
+          "valuesPct": [47.8, 22.8, 41.3, 21.9, 43.9, 19.3],
+          "rawValues": ["221.5 m", "97.3 m", "53.95M", "23.75M", "$1.10", "$0.59"]
+        }
+      ]
+    },
+    "builder-vs-verifier-tug-of-war": {
+      "id": "builder-vs-verifier-tug-of-war",
+      "title": "The Budget Shift: Shell-Only Builder vs. Adversarial Verifiers (Excl. #22)",
+      "subtitle": "Builder tokens fell 55.4% (USD -33.4%) while Verification shifted from cheap cache reads to qwen3.8-flash cache writes",
+      "type": "grouped-bar",
+      "scopes": {
+        "allExcl22": {
+          "categories": ["Builder + Fixes", "Verification (V + D + C)"],
+          "totalTokensM": {
+            "run1": [86.6, 32.57],
+            "run2": [38.58, 63.7],
+            "deltaPct": [-55.5, 95.6]
+          },
+          "nominalUsd": {
+            "run1": [1.2, 1.18],
+            "run2": [0.8, 2.12],
+            "deltaPct": [-33.4, 78.9]
+          },
+          "agentTimeMin": {
+            "run1": [246.56, 178.42],
+            "run2": [150.52, 252.86],
+            "deltaPct": [-39.0, 41.7]
+          }
+        },
+        "mergedOnlyExcl22": {
+          "categories": ["Builder + Fixes", "Verification (V + D + C)"],
+          "totalTokensM": {
+            "run1": [46.62, 18.59],
+            "run2": [27.47, 53.41],
+            "deltaPct": [-41.1, 187.3]
+          },
+          "nominalUsd": {
+            "run1": [0.6, 0.67],
+            "run2": [0.56, 1.8],
+            "deltaPct": [-6.4, 166.5]
+          },
+          "agentTimeMin": {
+            "run1": [112.85, 90.57],
+            "run2": [99.11, 215.62],
+            "deltaPct": [-12.2, 138.1]
+          }
+        }
+      },
+      "byModelAllRawUsd": [
+        { "model": "deepseek-v4.1-flash", "run1Usd": 1.28, "run2Usd": 0.84, "run2SharePct": 27.4 },
+        { "model": "qwen3.8-flash", "run1Usd": 0.63, "run2Usd": 1.7, "run2SharePct": 55.7 },
+        { "model": "hy4-flash", "run1Usd": 0.36, "run2Usd": 0.51, "run2SharePct": 16.8 },
+        { "model": "glm-5.3-flash", "run1Usd": 0.24, "run2Usd": 0.0, "run2SharePct": 0.0 }
+      ]
+    },
+    "per-ticket-comparison": {
+      "id": "per-ticket-comparison",
+      "title": "Per-Ticket Breakdown (Merged-Only, Excl. #22): Run 1 vs. Run 2",
+      "subtitle": "Total tokens (M), agent-time (min), and verification rounds for each ticket and final review",
+      "type": "grouped-bar",
+      "items": [
+        {
+          "id": "#16",
+          "label": "#16 SPA + Catalog",
+          "run1": { "rounds": 1, "agentMin": 9.1, "totalTokensM": 4.65, "uncachedK": 367.5 },
+          "run2": { "rounds": 3, "agentMin": 19.6, "totalTokensM": 6.99, "uncachedK": 802.8 }
+        },
+        {
+          "id": "#17",
+          "label": "#17 Dual-Slot HLS",
+          "run1": { "rounds": 2, "agentMin": 34.5, "totalTokensM": 6.68, "uncachedK": 772.0 },
+          "run2": { "rounds": 1, "agentMin": 12.7, "totalTokensM": 3.73, "uncachedK": 346.3 }
+        },
+        {
+          "id": "#18",
+          "label": "#18 Soundtrack",
+          "run1": { "rounds": 2, "agentMin": 44.2, "totalTokensM": 7.83, "uncachedK": 987.7 },
+          "run2": { "rounds": 4, "agentMin": 62.5, "totalTokensM": 12.6, "uncachedK": 2265.7 }
+        },
+        {
+          "id": "#19",
+          "label": "#19 CHMI Proxy",
+          "run1": { "rounds": 1, "agentMin": 22.1, "totalTokensM": 9.59, "uncachedK": 626.5 },
+          "run2": { "rounds": 4, "agentMin": 85.3, "totalTokensM": 16.84, "uncachedK": 2391.1 }
+        },
+        {
+          "id": "#20",
+          "label": "#20 StreamHealth",
+          "run1": { "rounds": 1, "agentMin": 18.8, "totalTokensM": 4.07, "uncachedK": 374.7 },
+          "run2": { "rounds": 2, "agentMin": 31.6, "totalTokensM": 6.66, "uncachedK": 955.7 }
+        },
+        {
+          "id": "#21",
+          "label": "#21 Conditions + Overlay",
+          "run1": { "rounds": 2, "agentMin": 34.1, "totalTokensM": 17.24, "uncachedK": 1084.5 },
+          "run2": { "rounds": 2, "agentMin": 28.9, "totalTokensM": 8.35, "uncachedK": 924.3 }
+        },
+        {
+          "id": "#23",
+          "label": "#23 Workers Deploy",
+          "run1": { "rounds": 1, "agentMin": 11.9, "totalTokensM": 4.46, "uncachedK": 322.5 },
+          "run2": { "rounds": 2, "agentMin": 15.7, "totalTokensM": 5.02, "uncachedK": 373.2 }
+        },
+        {
+          "id": "final-review-fix",
+          "label": "Final Review + Fix",
+          "run1": { "rounds": 1, "agentMin": 28.6, "totalTokensM": 10.69, "uncachedK": 759.2 },
+          "run2": { "rounds": 2, "agentMin": 58.4, "totalTokensM": 20.68, "uncachedK": 1837.5 }
+        }
+      ]
+    },
+    "micro-benchmarks": {
+      "id": "micro-benchmarks",
+      "title": "Pre-Run 2 Isolated Micro-Benchmarks",
+      "subtitle": "Controlled 1:1 experiments isolating tool surface and adversarial review prompts from model confounders",
+      "type": "comparison-cards",
+      "experiments": [
+        {
+          "id": "phase0-shell-only",
+          "name": "Shell-only Builder on #20 (deepseek-v4.1-flash)",
+          "decisionThreshold": ">= 10% reduction in tokens or time at equal/fewer rounds",
+          "verdict": "PASS (-31.1% total tokens, -43.5% tool calls)",
+          "metrics": [
+            { "label": "Builder Total Tokens (M)", "baseline": 3.35, "treatment": 2.31, "deltaPct": -31.1 },
+            { "label": "Builder Tool Calls", "baseline": 62, "treatment": 35, "deltaPct": -43.5 },
+            { "label": "Builder Time (min)", "baseline": 12.93, "treatment": 12.62, "deltaPct": -2.4 },
+            { "label": "Builder Uncached (k)", "baseline": 185.6, "treatment": 179.4, "deltaPct": -3.3 }
+          ]
+        },
+        {
+          "id": "phase1-r5-controlled",
+          "name": "Adversarial Review Prompt 1:1 on #20 (qwen3.8-flash vs. qwen3.8-flash)",
+          "decisionThreshold": "Catch cross-boundary defects with 0 false positives",
+          "verdict": "PASS (caught real Overlay regression missed by Run 1 prompt; 0 false positives)",
+          "metrics": [
+            { "label": "Verifier Total Tokens (M)", "baseline": 0.4, "treatment": 0.82, "deltaPct": 104.4 },
+            { "label": "Verifier Uncached (k)", "baseline": 152.2, "treatment": 248.4, "deltaPct": 63.2 },
+            { "label": "Verifier Tool Calls", "baseline": 15, "treatment": 21, "deltaPct": 40.0 },
+            { "label": "Real Regressions Caught", "baseline": 0, "treatment": 1, "deltaPct": null }
+          ]
+        },
+        {
+          "id": "phase2-m3-mutation",
+          "name": "Mutation Testing of Naive fc.jsonValue() PBT on #19",
+          "decisionThreshold": "Verify whether generic PBT kills parser edge-case mutants",
+          "verdict": "REFINED (naive fc.jsonValue() killed 3/8 mutants -> added structure-aware PBT rule)",
+          "metrics": [
+            { "label": "Unit Tests Kill Rate (%)", "baseline": 50.0, "treatment": null, "deltaPct": null },
+            { "label": "Naive PBT Kill Rate (%)", "baseline": 37.5, "treatment": null, "deltaPct": null },
+            { "label": "PBT Overhead (ms)", "baseline": 40, "treatment": null, "deltaPct": null }
+          ]
+        }
+      ]
+    },
+    "quality-and-tests": {
+      "id": "quality-and-tests",
+      "title": "Code & Test Quality Outcomes: Run 1 vs. Run 2",
+      "subtitle": "Concrete verification and runtime outcomes bought for +$0.53 nominal USD",
+      "type": "metric-comparison",
+      "metrics": [
+        {
+          "label": "Live /api/conditions HTTP Status",
+          "run1": 502,
+          "run2": 200,
+          "unit": "HTTP status",
+          "higherIsBetter": false,
+          "note": "Run 1 failed with 502 Bad Gateway due to UTC date without previous-day fallback; Run 2 returned live CHMI telemetry"
+        },
+        {
+          "label": "Offline Unit Tests",
+          "run1": 93,
+          "run2": 102,
+          "unit": "tests",
+          "higherIsBetter": true
+        },
+        {
+          "label": "Seeded fast-check PBT Properties",
+          "run1": 0,
+          "run2": 8,
+          "unit": "properties",
+          "higherIsBetter": true,
+          "note": "Spread across 6 test files in Run 2, all deterministic and offline"
+        },
+        {
+          "label": "Playwright E2E Tests (Offline Chromium)",
+          "run1": 3,
+          "run2": 4,
+          "unit": "tests",
+          "higherIsBetter": true
+        },
+        {
+          "label": "Playwright E2E Runtime",
+          "run1": 25.6,
+          "run2": 14.9,
+          "unit": "seconds",
+          "higherIsBetter": false
+        },
+        {
+          "label": "Self-Hosted Audio Assets in Git",
+          "run1": 12.6,
+          "run2": 1.01,
+          "unit": "MB",
+          "higherIsBetter": false,
+          "note": "Run 2 cut binary asset footprint by 12x (3x CC BY 4.0 loops vs. 4x large MP3s)"
+        }
+      ]
+    }
+  }
+}
