@@ -15,6 +15,7 @@ Follow these steps and ask me whenever a choice is needed:
 
 1. **Check host prerequisites**
    - Verify macOS, Node.js 22+, `pnpm`, `gh auth status`, and `opencode --version`.
+   - Check that the 3 required global skills exist under `~/.agents/skills` (`tdd/SKILL.md`, `code-review/SKILL.md`, `pr/SKILL.md`). If any are missing, tell me to install them (`npx skills add mattpocock/skills --skill tdd --skill code-review --skill pr`) or ask for my custom `skillsDir`.
    - If any prerequisite is missing or unauthenticated, tell me the exact command to fix it and pause until ready.
 
 2. **Install `sandcastle-runner`**

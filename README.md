@@ -51,6 +51,10 @@ Follow the setup instructions at https://github.com/jirigrill/sandcastle-runner/
 - **OS:** macOS (Seatbelt sandbox)
 - **Runtime:** Node.js 22+ & `pnpm`
 - **CLIs:** Authenticated `gh` CLI and `opencode` CLI (`opencode models` lists available models)
+- **Global agent skills:** `tdd`, `code-review`, and `pr` installed under `skillsDir` (default `~/.agents/skills`):
+  ```bash
+  npx skills add mattpocock/skills --skill tdd --skill code-review --skill pr
+  ```
 - **Target repo:**
   - `.sandcastle/.gitignore` ignoring runtime artifacts (`logs/`, `worktrees/`, `.env`)
   - A fast, zero-network `pnpm verify` script in `package.json`

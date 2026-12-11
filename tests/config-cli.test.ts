@@ -1,9 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseCliArgs } from "../src/cli.js";
 import { expandHomePath } from "../src/config.js";
+import { REQUIRED_SKILLS, formatMissingSkillsWarning } from "../src/run-spec.js";
 
 const tempDirs: string[] = [];
 
@@ -107,5 +108,18 @@ describe("config & CLI parsing", () => {
   it("expands leading tilde paths", () => {
     expect(expandHomePath("~")).toBe(homedir());
     expect(expandHomePath("~/.agents/skills")).toBe(path.join(homedir(), ".agents/skills"));
+  });
+
+  it("warns when required skills are missing and stays silent when all are present", () => {
+    const skillsDir = makeTempRepo();
+    const allMissing = formatMissingSkillsWarning(skillsDir);
+    expect(allMissing).toContain("tdd, code-review, pr");
+
+    for (const skill of REQUIRED_SKILLS) {
+      const dir = path.join(skillsDir, skill);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, "SKILL.md"), `# ${skill}\n`);
+    }
+    expect(formatMissingSkillsWarning(skillsDir)).toBeNull();
   });
 });

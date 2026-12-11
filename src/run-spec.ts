@@ -24,6 +24,22 @@ import { AsyncMutex, cleanupOrphanedRepoProcesses, execCmd, mustExec } from "./s
 import { runTicketPipeline } from "./ticket-pipeline.js";
 import { runConsensusReview } from "./verifier.js";
 
+export const REQUIRED_SKILLS = ["tdd", "code-review", "pr"] as const;
+
+export function formatMissingSkillsWarning(skillsDir: string): string | null {
+  const missing = REQUIRED_SKILLS.filter(
+    (skill) => !existsSync(path.join(skillsDir, skill, "SKILL.md")),
+  );
+  if (missing.length === 0) {
+    return null;
+  }
+  return (
+    `[pre-flight] Warning: missing required skill(s) in ${skillsDir}: ${missing.join(", ")}. ` +
+    `Install them (e.g. \`npx skills add mattpocock/skills ${missing.map((s) => `--skill ${s}`).join(" ")}\`) ` +
+    `or point \`skillsDir\` in sandcastle.config.json to your skills directory.`
+  );
+}
+
 export function formatPlaywrightCacheWarning(
   cacheDir: string = PLAYWRIGHT_CACHE_DIR,
 ): string | null {
@@ -152,6 +168,10 @@ async function main(): Promise<void> {
   console.log(
     `Base: ${config.baseBranch} | Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}${config.resumeTicket ? " | Resume-ticket mode" : " | Fresh-ticket mode"}${config.noPr ? " | No-PR mode" : ""}`,
   );
+  const skillsWarning = formatMissingSkillsWarning(config.skillsDir);
+  if (skillsWarning !== null) {
+    console.warn(skillsWarning);
+  }
   const playwrightWarning = formatPlaywrightCacheWarning();
   if (playwrightWarning !== null) {
     console.warn(playwrightWarning);
