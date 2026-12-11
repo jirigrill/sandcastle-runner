@@ -1,0 +1,115 @@
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { z } from "zod";
+import { DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS } from "./verifier.js";
+
+export const CONFIG_FILENAME = "sandcastle.config.json";
+export const RUNNER_ROOT = path.resolve(import.meta.dirname, "..");
+
+export const SandcastleConfigFileSchema = z
+  .object({
+    baseBranch: z.string().min(1).optional(),
+    builderModel: z.string().min(1).optional(),
+    verifierModels: z.array(z.string().min(1)).min(1).optional(),
+    maxRounds: z.number().int().positive().optional(),
+    builderMaxIterations: z.number().int().positive().optional(),
+    concurrency: z.number().int().positive().optional(),
+    verifierIdleTimeoutSeconds: z.number().int().positive().optional(),
+    builderShellOnly: z.boolean().optional(),
+    resumeTicket: z.boolean().optional(),
+    noPr: z.boolean().optional(),
+    skillsDir: z.string().min(1).optional(),
+  })
+  .strict();
+
+export type SandcastleConfigFile = z.infer<typeof SandcastleConfigFileSchema>;
+
+export interface RunnerDefaults {
+  readonly baseBranch: string;
+  readonly builderModel: string;
+  readonly verifierModels: readonly string[];
+  readonly maxRounds: number;
+  readonly builderMaxIterations: number;
+  readonly concurrency: number;
+  readonly verifierIdleTimeoutSeconds: number;
+  readonly builderShellOnly: boolean;
+  readonly resumeTicket: boolean;
+  readonly noPr: boolean;
+  readonly skillsDir: string;
+}
+
+export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
+  baseBranch: "main",
+  builderModel: "opencode-go/deepseek-v4.1-flash",
+  verifierModels: ["opencode-go/hy4-flash", "opencode-go/qwen3.8-flash"],
+  maxRounds: 4,
+  builderMaxIterations: 5,
+  concurrency: 3,
+  verifierIdleTimeoutSeconds: DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
+  builderShellOnly: true,
+  resumeTicket: true,
+  noPr: false,
+  skillsDir: path.join(homedir(), ".agents/skills"),
+};
+
+export function expandHomePath(rawPath: string): string {
+  if (rawPath === "~") {
+    return homedir();
+  }
+  if (rawPath.startsWith("~/")) {
+    return path.join(homedir(), rawPath.slice(2));
+  }
+  return path.resolve(rawPath);
+}
+
+export interface LoadedConfigFile {
+  readonly config: SandcastleConfigFile;
+  readonly sourcePath: string | null;
+}
+
+export function loadConfigFile(
+  repoPath: string,
+  explicitConfigPath?: string,
+): LoadedConfigFile {
+  let targetPath: string | null = null;
+
+  if (explicitConfigPath !== undefined) {
+    targetPath = expandHomePath(explicitConfigPath);
+    if (!existsSync(targetPath)) {
+      throw new Error(`Config file not found: ${targetPath}`);
+    }
+  } else {
+    const repoConfig = path.join(repoPath, CONFIG_FILENAME);
+    const runnerConfig = path.join(RUNNER_ROOT, CONFIG_FILENAME);
+    if (existsSync(repoConfig)) {
+      targetPath = repoConfig;
+    } else if (existsSync(runnerConfig)) {
+      targetPath = runnerConfig;
+    }
+  }
+
+  if (targetPath === null) {
+    return { config: {}, sourcePath: null };
+  }
+
+  const raw = readFileSync(targetPath, "utf8");
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(raw);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`Invalid JSON in config file ${targetPath}: ${msg}`);
+  }
+
+  const parsed = SandcastleConfigFileSchema.safeParse(parsedJson);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid config in ${targetPath}:\n${parsed.error.issues
+        .map((issue) => `- ${issue.path.join(".") || "(root)"}: ${issue.message}`)
+        .join("\n")}`,
+    );
+  }
+
+  return { config: parsed.data, sourcePath: targetPath };
+}

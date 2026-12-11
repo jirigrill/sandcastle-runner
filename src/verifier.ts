@@ -22,6 +22,7 @@ export interface ConsensusReviewParams {
   readonly promptFile: string;
   readonly promptArgs: Record<string, string>;
   readonly idleTimeoutSeconds?: number;
+  readonly skillsDir?: string;
 }
 
 function formatReviewBlock(model: string, review: ReviewResult): string {
@@ -48,13 +49,14 @@ async function runSingleReview(
   promptFile: string,
   promptArgs: Record<string, string>,
   idleTimeoutSeconds: number = DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
+  skillsDir?: string,
 ): Promise<ReviewResult> {
   const res = await run({
     name,
     cwd,
     branchStrategy: { type: "head" },
     agent: createAgent(model),
-    sandbox: createSandbox(),
+    sandbox: createSandbox(skillsDir),
     hooks: createSandboxHooks(),
     promptFile,
     promptArgs,
@@ -78,6 +80,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
     promptFile,
     promptArgs,
     idleTimeoutSeconds = DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
+    skillsDir,
   } = params;
 
   if (verifierModels.length === 0) {
@@ -93,6 +96,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
       promptFile,
       promptArgs,
       idleTimeoutSeconds,
+      skillsDir,
     );
     console.log(
       `${logPrefix} Verifier (${model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
@@ -110,6 +114,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
         promptFile,
         promptArgs,
         idleTimeoutSeconds,
+        skillsDir,
       );
       console.log(
         `${logPrefix} Verifier ${idx + 1} (${model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
@@ -147,6 +152,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
           PEER_REVIEWS: peers,
         },
         idleTimeoutSeconds,
+        skillsDir,
       );
       console.log(
         `${logPrefix} Debate ${idx + 1} (${self.model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
@@ -178,6 +184,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
         .join("\n\n"),
     },
     idleTimeoutSeconds,
+    skillsDir,
   );
   console.log(
     `${logPrefix} Consensus: approved=${consensus.approved} (${consensus.issues.length} issues) — ${consensus.summary}`,

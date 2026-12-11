@@ -15,7 +15,6 @@ import {
 import {
   PLAYWRIGHT_CACHE_DIR,
   PROMPTS_DIR,
-  SKILLS_DIR,
   createAgent,
   createSandbox,
   createSandboxHooks,
@@ -23,7 +22,7 @@ import {
 import { runDagScheduler } from "./scheduler.js";
 import { AsyncMutex, cleanupOrphanedRepoProcesses, execCmd, mustExec } from "./shell.js";
 import { runTicketPipeline } from "./ticket-pipeline.js";
-import { DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS, runConsensusReview } from "./verifier.js";
+import { runConsensusReview } from "./verifier.js";
 
 export function formatPlaywrightCacheWarning(
   cacheDir: string = PLAYWRIGHT_CACHE_DIR,
@@ -56,11 +55,12 @@ async function detectCompletedTicketsOnBranch(
   repoPath: string,
   tickets: SpecContext["tickets"],
   branchRef = "HEAD",
+  baseBranch = "main",
 ): Promise<Set<number>> {
   const completed = new Set<number>(
     tickets.filter((t) => t.state === "CLOSED").map((t) => t.number),
   );
-  const log = await execCmd("git", ["log", `main..${branchRef}`, "--format=%s"], repoPath);
+  const log = await execCmd("git", ["log", `${baseBranch}..${branchRef}`, "--format=%s"], repoPath);
   if (log.exitCode === 0) {
     for (const line of log.stdout.split("\n")) {
       const match = /^feat: complete ticket #(\d+)\b/.exec(line.trim());
@@ -81,6 +81,7 @@ async function generateAndApplyPrBody(
   completedTicketNumbers: readonly number[],
   specComplete: boolean,
   verifyOutput: string,
+  skillsDir: string,
 ): Promise<void> {
   const scopeDescription = specComplete
     ? `all ${ctx.tickets.length} tickets`
@@ -91,7 +92,7 @@ async function generateAndApplyPrBody(
     name: `spec-${ctx.specNumber}-pr-body`,
     cwd: repoPath,
     agent: createAgent(verifierModel),
-    sandbox: createSandbox(),
+    sandbox: createSandbox(skillsDir),
     hooks: createSandboxHooks(),
     branchStrategy: { type: "head" },
     promptFile: path.join(PROMPTS_DIR, "pr-body-prompt.md"),
@@ -102,7 +103,7 @@ async function generateAndApplyPrBody(
       SPEC_TITLE: ctx.specTitle,
       SPEC_BODY: ctx.specBody,
       VERIFY_OUTPUT: verifyOutput.trim().slice(-4000),
-      SKILLS_DIR,
+      SKILLS_DIR: skillsDir,
     },
     output: Output.string({
       tag: "pr-body",
@@ -117,7 +118,11 @@ async function generateAndApplyPrBody(
   console.log(`Updated PR body: ${prUrl}`);
 }
 
-async function prepareIntegrationBranch(repoPath: string, branch: string): Promise<void> {
+async function prepareIntegrationBranch(
+  repoPath: string,
+  branch: string,
+  baseBranch: string,
+): Promise<void> {
   const status = await mustExec("git", ["status", "--porcelain"], repoPath);
   if (status.length > 0) {
     throw new Error(
@@ -128,7 +133,7 @@ async function prepareIntegrationBranch(repoPath: string, branch: string): Promi
   if (exists) {
     await mustExec("git", ["checkout", branch], repoPath);
   } else {
-    await mustExec("git", ["checkout", "-b", branch, "main"], repoPath);
+    await mustExec("git", ["checkout", "-b", branch, baseBranch], repoPath);
   }
 }
 
@@ -138,11 +143,14 @@ async function main(): Promise<void> {
 
   console.log(`Spec #${ctx.specNumber}: ${ctx.specTitle}`);
   console.log(`Repo: ${ctx.repoSlug} (${config.repoPath})`);
+  if (config.configPath !== null) {
+    console.log(`Config: ${config.configPath}`);
+  }
   console.log(
-    `Builder: ${config.builderModel}${config.builderShellOnly ? " (shell-only)" : " (full-tools)"} | Verifiers: ${config.verifierModels.join(", ")}`,
+    `Builder: ${config.builderModel}${config.builderShellOnly ? " (shell-only)" : " (full-tools)"} | Verifiers: ${config.verifierModels.join(", ")} (timeout ${config.verifierIdleTimeoutSeconds}s)`,
   );
   console.log(
-    `Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}${config.resumeTicket ? " | Resume-ticket mode" : " | Fresh-ticket mode"}${config.noPr ? " | No-PR mode" : ""}`,
+    `Base: ${config.baseBranch} | Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}${config.resumeTicket ? " | Resume-ticket mode" : " | Fresh-ticket mode"}${config.noPr ? " | No-PR mode" : ""}`,
   );
   const playwrightWarning = formatPlaywrightCacheWarning();
   if (playwrightWarning !== null) {
@@ -162,7 +170,12 @@ async function main(): Promise<void> {
     (await execCmd("git", ["rev-parse", "--verify", config.integrationBranch], config.repoPath))
       .exitCode === 0;
   const preCompletedTickets = branchExists
-    ? await detectCompletedTicketsOnBranch(config.repoPath, ctx.tickets, config.integrationBranch)
+    ? await detectCompletedTicketsOnBranch(
+        config.repoPath,
+        ctx.tickets,
+        config.integrationBranch,
+        config.baseBranch,
+      )
     : new Set<number>(ctx.tickets.filter((t) => t.state === "CLOSED").map((t) => t.number));
 
   let selectedTicket = undefined;
@@ -195,10 +208,15 @@ async function main(): Promise<void> {
     return;
   }
 
-  await prepareIntegrationBranch(config.repoPath, config.integrationBranch);
+  await prepareIntegrationBranch(config.repoPath, config.integrationBranch, config.baseBranch);
 
   const hostRepoMutex = new AsyncMutex();
-  const completedTickets = await detectCompletedTicketsOnBranch(config.repoPath, ctx.tickets);
+  const completedTickets = await detectCompletedTicketsOnBranch(
+    config.repoPath,
+    ctx.tickets,
+    "HEAD",
+    config.baseBranch,
+  );
   let draftPrUrl: string | null = null;
   const syncDraftPr = async (mergedTicketNumber?: number): Promise<void> => {
     if (mergedTicketNumber !== undefined) {
@@ -236,6 +254,7 @@ async function main(): Promise<void> {
           [...completedTickets],
           allComplete,
           verifyOut,
+          config.skillsDir,
         );
       }
     }
@@ -268,13 +287,14 @@ async function main(): Promise<void> {
     cwd: config.repoPath,
     verifierModels: config.verifierModels,
     promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
-    idleTimeoutSeconds: DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
+    idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+    skillsDir: config.skillsDir,
     promptArgs: {
       INTEGRATION_BRANCH: config.integrationBranch,
       SPEC_NUMBER: String(ctx.specNumber),
       SPEC_TITLE: ctx.specTitle,
       SPEC_BODY: ctx.specBody,
-      SKILLS_DIR,
+      SKILLS_DIR: config.skillsDir,
     },
   });
 
@@ -286,7 +306,7 @@ async function main(): Promise<void> {
       name: `spec-${ctx.specNumber}-final-fix`,
       cwd: config.repoPath,
       agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-      sandbox: createSandbox(),
+      sandbox: createSandbox(config.skillsDir),
       hooks: createSandboxHooks(),
       branchStrategy: { type: "head" },
       maxIterations: 3,
@@ -335,6 +355,7 @@ async function main(): Promise<void> {
         [...completedTickets],
         allComplete,
         verifyOut,
+        config.skillsDir,
       );
       await markPrReady(config.repoPath, ctx.repoSlug, draftPrUrl);
       console.log(`\nSpec #${ctx.specNumber} complete! PR ready for review: ${draftPrUrl}`);

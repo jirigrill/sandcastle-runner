@@ -1,0 +1,42 @@
+# Agent Setup Prompt
+
+Copy and paste the prompt below into any coding agent (OpenCode, Claude Code, Codex, Cursor, Antigravity, etc.) to install and configure `sandcastle-runner` for your target repository.
+
+> **Current limitation:** `sandcastle-runner` currently supports **OpenCode models only** (via the `opencode` CLI) and runs inside **macOS Seatbelt sandboxes**.
+
+---
+
+```markdown
+Set up `sandcastle-runner` so I can run GitHub Spec + sub-issue pipelines against my target repository.
+
+Current limitation to respect: `sandcastle-runner` currently only supports models available through the `opencode` CLI (`opencode models`) and requires macOS (Seatbelt sandbox).
+
+Follow these steps and ask me whenever a choice is needed:
+
+1. **Check host prerequisites**
+   - Verify macOS, Node.js 22+, `pnpm`, `gh auth status`, and `opencode --version`.
+   - If any prerequisite is missing or unauthenticated, tell me the exact command to fix it and pause until ready.
+
+2. **Install `sandcastle-runner`**
+   - Clone or locate `sandcastle-runner` locally and run `pnpm install` and `pnpm typecheck`.
+
+3. **Discover available OpenCode models**
+   - Run `opencode models` to list models I actually have access to in my OpenCode account.
+   - Recommend and ask me to confirm:
+     - 1 **Builder** model (fast, strong coding model; runs in shell-only mode by default)
+     - 1 or 2 **Verifier** models (two distinct models recommended for zero-anchoring peer review & debate)
+
+4. **Configure target repository**
+   - Ask me for the path to my target Git repository (and its default base branch if not `main`).
+   - Check that the target repository has:
+     - `.sandcastle/.gitignore` ignoring `logs/`, `worktrees/`, and `.env` (create it if missing).
+     - A fast, zero-network `pnpm verify` script in `package.json` (used as the deterministic gate after every Builder round).
+     - Optional: if the repo has a `test:e2e` script using Playwright, check that Chromium is cached (`~/Library/Caches/ms-playwright`) or tell me to run `npx playwright install chromium`.
+   - Create a `sandcastle.config.json` in the target repository (based on `sandcastle-runner/sandcastle.config.json`) with my chosen `builderModel`, `verifierModels`, `baseBranch`, and any overrides (`concurrency`, `maxRounds`, `builderMaxIterations`, `verifierIdleTimeoutSeconds`, `skillsDir`).
+
+5. **Smoke-test with `--dry-run`**
+   - Ask me for an existing GitHub Spec issue number in the target repo (or explain how to create a parent issue with GitHub sub-issues).
+   - Run:
+     `pnpm --dir <path-to-sandcastle-runner> run:spec -- --repo <path-to-target-repo> --spec <issue-number> --dry-run`
+   - Confirm the config path, selected OpenCode models, and parsed sub-issue DAG print cleanly with zero errors.
+```

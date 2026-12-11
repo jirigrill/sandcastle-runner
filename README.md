@@ -1,21 +1,94 @@
- # sandcastle-runner
+# sandcastle-runner
 
 Reusable TypeScript orchestrator built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that implements a GitHub Spec + sub-issue task graph in parallel using an iterative **Builder ↔ Verifier** loop in OpenCode inside macOS Seatbelt sandboxes.
 
-## Defaults
-- **Builder:** `opencode-go/deepseek-v4.1-flash` (shell-only mode enabled by default)
-- **Verifiers:** `opencode-go/hy4-flash`, `opencode-go/qwen3.8-flash` (full tools + web access, `1200s` idle timeout)
-- **Ticket branches:** resume existing commits ahead of the integration branch by default
-- **Sandbox:** macOS `seatbelt()` (mounts `~/.local/share/opencode/auth.json` and `~/.agents/skills` read-only at runtime; allows Chromium Mach services for Playwright)
+> **Current limitation:** `sandcastle-runner` currently supports **OpenCode models only** (via the `opencode` CLI) and requires **macOS** (Seatbelt sandbox).
 
-## Prerequisites
-- Node.js 22+ & `pnpm`
-- Authenticated `gh` CLI and `opencode` CLI on your host machine
-- Target repo with a `.sandcastle/.gitignore` ignoring runtime artifacts (`logs/`, `worktrees/`, `.env`)
+## How the Pipeline Works
+
+```mermaid
+flowchart TD
+    Start["Load GitHub Spec + Sub-issues DAG"] --> Prep["Prepare integration branch from baseBranch"]
+    Prep --> Scheduler["DAG Scheduler (bounded concurrency)"]
+
+    subgraph Ticket ["Per-Ticket Pipeline (isolated git worktree)"]
+        WT["Create worktree (resume commits or --fresh)"] --> Build["Builder (shell-only default): R1 TDD + self-check, R2+ minimal-diff"]
+        Build --> Gate{"Deterministic Gates: clean git, commits ahead, pnpm verify"}
+        Gate -->|Fail| Build
+        Gate -->|Pass| V1["Verifiers Phase 1: independent parallel reviews (full tools + web)"]
+        V1 --> Unanimous1{"All approved?"}
+        Unanimous1 -->|Yes| Merge["Sync merge + conflict fix + pnpm verify"]
+        Unanimous1 -->|No| V2["Verifiers Phase 2: peer cross-critique / debate"]
+        V2 --> Unanimous2{"All approved?"}
+        Unanimous2 -->|Yes| Merge
+        Unanimous2 -->|No| V3["Verifiers Phase 3: synthesize deduplicated consensus"]
+        V3 --> Rounds{"Rounds left?"}
+        Rounds -->|Yes| Build
+        Rounds -->|No| Fail["Fail ticket"]
+    end
+
+    Scheduler --> WT
+    Merge --> Integration["Merge ticket into integration branch + pnpm verify + Draft PR"]
+    Integration -->|More ready tickets| Scheduler
+    Integration -->|All tickets complete| FinalReview["Final Full-Branch Consensus Review"]
+    FinalReview -->|Issues raised| FinalFix["Final Builder Fix Pass"]
+    FinalFix --> FinalVerify["Host pnpm verify"]
+    FinalReview -->|Approved| FinalVerify
+    FinalVerify --> E2E["Cleanup orphaned worktree/preview processes + host pnpm test:e2e"]
+    E2E --> PR["Push branch · Generate PR body · Mark PR Ready"]
+```
+
+## Quick Setup
+
+Paste this into your coding agent (OpenCode, Claude Code, Codex, Cursor, Antigravity, etc.):
+
+```text
+Follow the setup instructions at https://github.com/jirigrill/sandcastle-runner/blob/main/SETUP_PROMPT.md to install and configure sandcastle-runner for this repository.
+```
+
+## Manual Installation & Prerequisites
+
+- **OS:** macOS (Seatbelt sandbox)
+- **Runtime:** Node.js 22+ & `pnpm`
+- **CLIs:** Authenticated `gh` CLI and `opencode` CLI (`opencode models` lists available models)
+- **Target repo:**
+  - `.sandcastle/.gitignore` ignoring runtime artifacts (`logs/`, `worktrees/`, `.env`)
+  - A fast, zero-network `pnpm verify` script in `package.json`
+  - *(Optional)* If using Playwright E2E, pre-cache browsers on host via `npx playwright install chromium`
+
+Install dependencies:
+```bash
+pnpm install
+pnpm typecheck
+```
+
+## Configuration (`sandcastle.config.json`)
+
+All user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.config.json). You can also place a `sandcastle.config.json` in the root of your target repository (with only the fields you want to override) or pass `--config <path>`.
+
+**Precedence (highest wins):**
+1. CLI flags
+2. `--config <path>` (if passed) or `<target-repo>/sandcastle.config.json`
+3. `<sandcastle-runner>/sandcastle.config.json`
+4. Built-in defaults
+
+| Parameter (`sandcastle.config.json`) | CLI Override | Default | Description |
+| --- | --- | --- | --- |
+| `baseBranch` | `--base-branch <branch>` | `"main"` | Base branch used to create/compare the integration branch |
+| `builderModel` | `--builder <model>` | `"opencode-go/deepseek-v4.1-flash"` | OpenCode model ID for Builder |
+| `verifierModels` | `--verifiers <m1,m2>` | `["opencode-go/hy4-flash", "opencode-go/qwen3.8-flash"]` | 1+ OpenCode model IDs for Verifiers (2+ enables peer debate & consensus) |
+| `maxRounds` | `--max-rounds <n>` | `4` | Max Builder ↔ Verifier rounds per ticket |
+| `builderMaxIterations` | `--builder-iterations <n>` | `5` | Max Sandcastle iterations per Builder round |
+| `concurrency` | `--concurrency <n>` | `3` | Max parallel tickets scheduled across the DAG frontier |
+| `verifierIdleTimeoutSeconds` | `--verifier-timeout <sec>` | `1200` | Idle timeout (seconds) for Verifier sessions |
+| `builderShellOnly` | `--builder-full-tools` | `true` | Restrict Builder to shell-only tool (`--builder-full-tools` grants full OpenCode tools) |
+| `resumeTicket` | `--fresh` | `true` | Preserve existing ticket commits ahead of integration branch (`--fresh` hard-resets) |
+| `noPr` | `--no-pr` | `false` | Skip pushing and creating/updating the GitHub PR |
+| `skillsDir` | `--skills-dir <path>` | `"~/.agents/skills"` | Host directory mounted read-only into sandboxes for agent skills |
 
 ## Usage
 
-Dry run (inspects GitHub task graph without launching agents):
+Dry run (inspects GitHub task graph and active config without launching agents):
 ```bash
 pnpm run:spec -- --repo /path/to/repo --spec 15 --dry-run
 ```
@@ -30,17 +103,10 @@ Run the **entire spec** in parallel across the dependency frontier:
 pnpm run:spec -- --repo /path/to/repo --spec 15
 ```
 
-### Flags
+### Additional CLI Flags
 - `--repo <path>` — path to target Git repository (default: current directory)
 - `--spec <number>` — parent GitHub spec issue number (required)
 - `--ticket <number>` — run only a single unblocked sub-issue and stop (optional)
+- `--config <path>` — explicit path to a `sandcastle.config.json` file
 - `--integration <branch>` — integration branch name (default: `integration/spec-<N>`)
-- `--builder <model>` — OpenCode model ID for Builder (default: `opencode-go/deepseek-v4.1-flash`)
-- `--verifiers <m1,m2>` (alias `--verifier`) — comma-separated OpenCode model IDs for Verifiers (default: `opencode-go/hy4-flash,opencode-go/qwen3.8-flash`)
-- `--max-rounds <n>` — max Builder↔Verifier rounds per ticket (default: `4`)
-- `--builder-iterations <n>` — max Sandcastle iterations per Builder round (default: `5`)
-- `--concurrency <n>` — max parallel tickets (default: `3`)
-- `--builder-full-tools` — grant Builder full OpenCode tools instead of the default shell-only mode
-- `--fresh` — hard-reset existing ticket branches to the integration branch instead of resuming existing commits
-- `--no-pr` — skip pushing and creating/updating the GitHub PR
 - `--dry-run` — print task graph and exit without running agents

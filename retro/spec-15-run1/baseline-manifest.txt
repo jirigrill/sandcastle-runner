@@ -1,5 +1,0 @@
-mountain-panorama HEAD: 0a78a88fdbbba7612c8af6b9185bad53ff835f8f
-mountain-panorama tag:  0a78a88fdbbba7612c8af6b9185bad53ff835f8f
-sandcastle-runner HEAD: 54328ad5ef1d5ae0b5ac91a822a26d2cde8f40ff
-sandcastle-runner tag:  54328ad5ef1d5ae0b5ac91a822a26d2cde8f40ff
-main logs count:        21

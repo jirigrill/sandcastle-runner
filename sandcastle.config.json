@@ -1,0 +1,16 @@
+{
+  "baseBranch": "main",
+  "builderModel": "opencode-go/deepseek-v4.1-flash",
+  "verifierModels": [
+    "opencode-go/hy4-flash",
+    "opencode-go/qwen3.8-flash"
+  ],
+  "maxRounds": 4,
+  "builderMaxIterations": 5,
+  "concurrency": 3,
+  "verifierIdleTimeoutSeconds": 1200,
+  "builderShellOnly": true,
+  "resumeTicket": true,
+  "noPr": false,
+  "skillsDir": "~/.agents/skills"
+}

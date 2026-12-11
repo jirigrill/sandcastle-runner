@@ -5,7 +5,6 @@ import type { CliConfig } from "./cli.js";
 import type { SpecContext, TicketNode } from "./github.js";
 import {
   PROMPTS_DIR,
-  SKILLS_DIR,
   createAgent,
   createSandbox,
   createSandboxHooks,
@@ -132,7 +131,7 @@ export async function runTicketPipeline(
       await wt.run({
         name: `t${ticket.number}-build-r${round}`,
         agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-        sandbox: createSandbox(),
+        sandbox: createSandbox(config.skillsDir),
         hooks: createSandboxHooks(),
         maxIterations: config.builderMaxIterations,
         promptFile: path.join(PROMPTS_DIR, "implement-prompt.md"),
@@ -146,7 +145,7 @@ export async function runTicketPipeline(
           ISSUE_BODY: ticket.body,
           SPEC_BODY: ctx.specBody,
           FEEDBACK_BLOCK: feedbackBlock,
-          SKILLS_DIR,
+          SKILLS_DIR: config.skillsDir,
         },
       });
 
@@ -174,6 +173,8 @@ export async function runTicketPipeline(
         cwd: wt.worktreePath,
         verifierModels: config.verifierModels,
         promptFile: path.join(PROMPTS_DIR, "review-prompt.md"),
+        idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+        skillsDir: config.skillsDir,
         promptArgs: {
           TASK_ID: String(ticket.number),
           ISSUE_TITLE: ticket.title,
@@ -183,7 +184,7 @@ export async function runTicketPipeline(
           SPEC_BODY: ctx.specBody,
           BASE_SHA: baseSha,
           ROUND: String(round),
-          SKILLS_DIR,
+          SKILLS_DIR: config.skillsDir,
         },
       });
 
@@ -220,7 +221,7 @@ export async function runTicketPipeline(
         await wt.run({
           name: `t${ticket.number}-merge-fix`,
           agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-          sandbox: createSandbox(),
+          sandbox: createSandbox(config.skillsDir),
           hooks: createSandboxHooks(),
           maxIterations: 3,
           promptFile: path.join(PROMPTS_DIR, "merge-prompt.md"),

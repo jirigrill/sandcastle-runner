@@ -93,7 +93,7 @@ function ensureExportedAuthPath(): string | null {
   return exportedAuthPath;
 }
 
-export function createSandbox() {
+export function createSandbox(skillsDir: string = SKILLS_DIR) {
   const mounts: Array<{ hostPath: string; sandboxPath: string; readonly?: boolean }> = [];
   const authExportPath = ensureExportedAuthPath();
 
@@ -110,8 +110,8 @@ export function createSandbox() {
       readonly: true,
     });
   }
-  if (existsSync(SKILLS_DIR)) {
-    mounts.push({ hostPath: SKILLS_DIR, sandboxPath: SKILLS_DIR, readonly: true });
+  if (existsSync(skillsDir)) {
+    mounts.push({ hostPath: skillsDir, sandboxPath: skillsDir, readonly: true });
   }
   if (existsSync(PLAYWRIGHT_CACHE_DIR)) {
     mounts.push({
