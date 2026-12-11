@@ -38,7 +38,7 @@ export function formatPlaywrightCacheWarning(
 }
 
 const PackageJsonSchema = z.object({
-  scripts: z.record(z.string()).optional(),
+  scripts: z.record(z.string(), z.string()).optional(),
 });
 
 function hasScript(repoPath: string, scriptName: string): boolean {
