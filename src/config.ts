@@ -99,7 +99,7 @@ export function loadConfigFile(
     parsedJson = JSON.parse(raw);
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    throw new Error(`Invalid JSON in config file ${targetPath}: ${msg}`);
+    throw new Error(`Invalid JSON in config file ${targetPath}: ${msg}`, { cause: err });
   }
 
   const parsed = SandcastleConfigFileSchema.safeParse(parsedJson);
