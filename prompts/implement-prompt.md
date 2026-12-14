@@ -42,6 +42,7 @@ If a `Fix Round Rules` / `Feedback from previous round` section is present above
 
 Otherwise (Round 1), use Red-Green-Refactor (TDD):
 
+0. DESIGN: Read `{{SKILLS_DIR}}/codebase-design/SKILL.md` (and `DEEPENING.md` if touching I/O seams; skip `DESIGN-IT-TWICE.md`) and apply its deep-module, clean-seam, and deletion-test principles when shaping new or modified module interfaces (avoid shallow pass-through wrappers and leaked state in callers).
 1. RED: write one failing test for observable external behavior.
 2. GREEN: write the minimal implementation to make it pass.
 3. REPEAT until every Acceptance Criterion of ticket #{{TASK_ID}} is satisfied.

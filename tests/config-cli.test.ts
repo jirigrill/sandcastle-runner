@@ -225,7 +225,7 @@ describe("config & CLI parsing", () => {
   it("warns when required skills are missing and stays silent when all are present", () => {
     const skillsDir = makeTempRepo();
     const allMissing = formatMissingSkillsWarning(skillsDir);
-    expect(allMissing).toContain("tdd, code-review, pr");
+    expect(allMissing).toContain("tdd, codebase-design, code-review, pr");
 
     for (const skill of REQUIRED_SKILLS) {
       const dir = path.join(skillsDir, skill);
