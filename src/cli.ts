@@ -1,5 +1,10 @@
 import path from "node:path";
-import { DEFAULT_RUNNER_CONFIG, expandHomePath, loadConfigFile } from "./config.js";
+import {
+  DEFAULT_RUNNER_CONFIG,
+  ModelSpecSchema,
+  expandHomePath,
+  loadConfigFile,
+} from "./config.js";
 
 export interface CliConfig {
   readonly repoPath: string;
@@ -23,22 +28,28 @@ export interface CliConfig {
 
 const USAGE =
   "Usage: pnpm run:spec -- --repo <path> --spec <issue-number> [--ticket <issue-number>] " +
-  "[--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <model>] " +
-  "[--verifiers <m1,m2>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
-  "[--verifier-timeout 1200] [--skills-dir <path>] [--builder-full-tools] [--fresh] [--no-pr] [--dry-run]";
+  "[--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <ModelSpec>] " +
+  "[--verifiers <ModelSpec,ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
+  "[--verifier-timeout 1200] [--skills-dir <path>] [--builder-full-tools] [--fresh] [--no-pr] [--dry-run]\n" +
+  "ModelSpec format: provider/model[#effort] (e.g. opencode-go/deepseek-v4.1-flash#high; omit #<effort> for provider default)";
+
+function parseModelSpec(raw: string, flagName: string): string {
+  const parsed = ModelSpecSchema.safeParse(raw);
+  if (!parsed.success) {
+    const reason = parsed.error.issues[0]?.message ?? "Invalid ModelSpec";
+    throw new Error(`Invalid value for --${flagName} ("${raw}"): ${reason}\n${USAGE}`);
+  }
+  return parsed.data;
+}
 
 function parseModelList(raw: string | undefined, fallback: readonly string[]): readonly string[] {
   if (raw === undefined) {
     return fallback;
   }
-  const models = raw
-    .split(",")
-    .map((m) => m.trim())
-    .filter((m) => m.length > 0);
-  if (models.length === 0) {
-    throw new Error(`--verifiers must contain at least one model.\n${USAGE}`);
+  if (raw.length === 0) {
+    throw new Error(`--verifiers must contain at least one ModelSpec.\n${USAGE}`);
   }
-  return models;
+  return raw.split(",").map((entry) => parseModelSpec(entry, "verifiers"));
 }
 
 function parsePositiveInt(raw: string | undefined, fallback: number, flagName: string): number {
@@ -107,6 +118,7 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   const { config: fileCfg, sourcePath: configPath } = loadConfigFile(repoPath, flags.get("config"));
 
   const rawSkillsDir = flags.get("skills-dir") ?? fileCfg.skillsDir;
+  const builderFlag = flags.get("builder");
 
   return {
     repoPath,
@@ -116,7 +128,9 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     baseBranch: flags.get("base-branch") ?? fileCfg.baseBranch ?? DEFAULT_RUNNER_CONFIG.baseBranch,
     integrationBranch: flags.get("integration") ?? `integration/spec-${specNumber}`,
     builderModel:
-      flags.get("builder") ?? fileCfg.builderModel ?? DEFAULT_RUNNER_CONFIG.builderModel,
+      builderFlag !== undefined
+        ? parseModelSpec(builderFlag, "builder")
+        : (fileCfg.builderModel ?? DEFAULT_RUNNER_CONFIG.builderModel),
     verifierModels: parseModelList(
       flags.get("verifiers") ?? flags.get("verifier"),
       fileCfg.verifierModels ?? DEFAULT_RUNNER_CONFIG.verifierModels,

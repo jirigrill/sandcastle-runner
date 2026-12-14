@@ -48,6 +48,9 @@ export function buildAgentEnv(options?: CreateAgentOptions): Record<string, stri
 }
 
 export function createAgent(model: string, options?: CreateAgentOptions) {
+  // Pass ModelSpec (provider/model[#effort]) verbatim to opencode's --model flag.
+  // Do not use Sandcastle's `variant` option: it emits --variant, which the installed
+  // `opencode run` CLI rejects (it expects provider/model#<effort> on --model).
   return opencode(model, {
     extraArgs: ["--auto"],
     env: buildAgentEnv(options),

@@ -7,11 +7,20 @@ import { DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS } from "./verifier.js";
 export const CONFIG_FILENAME = "sandcastle.config.json";
 export const RUNNER_ROOT = path.resolve(import.meta.dirname, "..");
 
+const MODEL_SPEC_PATTERN = /^[^\s/#]+\/[^\s#]+(?:#[^\s#]+)?$/;
+
+export const ModelSpecSchema = z
+  .string()
+  .regex(
+    MODEL_SPEC_PATTERN,
+    "Invalid ModelSpec: expected provider/model or provider/model#<effort> with no whitespace",
+  );
+
 export const SandcastleConfigFileSchema = z
   .object({
     baseBranch: z.string().min(1).optional(),
-    builderModel: z.string().min(1).optional(),
-    verifierModels: z.array(z.string().min(1)).min(1).optional(),
+    builderModel: ModelSpecSchema.optional(),
+    verifierModels: z.array(ModelSpecSchema).min(1).optional(),
     maxRounds: z.number().int().positive().optional(),
     builderMaxIterations: z.number().int().positive().optional(),
     concurrency: z.number().int().positive().optional(),
@@ -41,8 +50,8 @@ export interface RunnerDefaults {
 
 export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
   baseBranch: "main",
-  builderModel: "opencode-go/deepseek-v4.1-flash",
-  verifierModels: ["opencode-go/hy4-flash", "opencode-go/qwen3.8-flash"],
+  builderModel: "opencode-go/deepseek-v4.1-flash#high",
+  verifierModels: ["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#high"],
   maxRounds: 4,
   builderMaxIterations: 5,
   concurrency: 3,
