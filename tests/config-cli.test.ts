@@ -9,6 +9,26 @@ import { REQUIRED_SKILLS, formatMissingSkillsWarning } from "../src/run-spec.js"
 
 const tempDirs: string[] = [];
 
+const MALFORMED_MODEL_SPECS = [
+  "deepseek-v4.1-flash",
+  "/model",
+  "provider/",
+  "provider/#high",
+  "provider//",
+  "provider/model/",
+  "provider//model",
+  "provider///#high",
+  "provider/model#",
+  "#high",
+  "#provider/model",
+  "prov#er/model",
+  "provider/model#high#extra",
+  "provider/model #high",
+  " provider/model",
+  "provider/model\t",
+  "provider/model ",
+] as const;
+
 function makeTempRepo(): string {
   const dir = mkdtempSync(path.join(tmpdir(), "sandcastle-runner-test-"));
   tempDirs.push(dir);
@@ -155,22 +175,8 @@ describe("config & CLI parsing", () => {
 
   it("rejects malformed ModelSpec values in config files", () => {
     const repo = makeTempRepo();
-    const malformedSpecs = [
-      "deepseek-v4.1-flash",
-      "/model",
-      "provider/",
-      "provider/#high",
-      "provider/model#",
-      "#high",
-      "#provider/model",
-      "prov#er/model",
-      "provider/model#high#extra",
-      "provider/model #high",
-      " provider/model",
-      "provider/model\t",
-    ];
 
-    for (const badSpec of malformedSpecs) {
+    for (const badSpec of MALFORMED_MODEL_SPECS) {
       const builderCfg = path.join(repo, "bad-builder.json");
       writeFileSync(builderCfg, JSON.stringify({ builderModel: badSpec }));
       expect(() =>
@@ -187,22 +193,8 @@ describe("config & CLI parsing", () => {
 
   it("rejects malformed ModelSpec values on --builder and --verifiers CLI flags (including under --dry-run)", () => {
     const repo = makeTempRepo();
-    const malformedSpecs = [
-      "deepseek-v4.1-flash",
-      "/model",
-      "provider/",
-      "provider/#high",
-      "provider/model#",
-      "#high",
-      "#provider/model",
-      "prov#er/model",
-      "provider/model#high#extra",
-      "provider/model #high",
-      " provider/model",
-      "provider/model ",
-    ];
 
-    for (const badSpec of malformedSpecs) {
+    for (const badSpec of MALFORMED_MODEL_SPECS) {
       expect(() =>
         parseCliArgs(["--repo", repo, "--spec", "15", "--dry-run", "--builder", badSpec]),
       ).toThrow(/--builder[\s\S]*ModelSpec/i);
@@ -303,6 +295,21 @@ describe("config & CLI parsing", () => {
       fc
         .tuple(segmentArb, fc.option(segmentArb, { nil: undefined }))
         .map(([p, e]) => (e !== undefined ? `${p}/#${e}` : `${p}/`)),
+      // Empty slash-delimited model segments (consecutive or trailing slashes)
+      fc
+        .tuple(
+          segmentArb,
+          segmentArb,
+          fc.option(segmentArb, { nil: undefined }),
+          fc.constantFrom("double", "trailing", "mid", "triple"),
+        )
+        .map(([p, m, e, kind]) => {
+          const suffix = e !== undefined ? `#${e}` : "";
+          if (kind === "double") return `${p}//${suffix}`;
+          if (kind === "trailing") return `${p}/${m}/${suffix}`;
+          if (kind === "mid") return `${p}//${m}${suffix}`;
+          return `${p}///${suffix}`;
+        }),
       // Trailing #
       fc.tuple(segmentArb, segmentArb).map(([p, m]) => `${p}/${m}#`),
       // Leading #

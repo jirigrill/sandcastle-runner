@@ -7,7 +7,7 @@ import { DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS } from "./verifier.js";
 export const CONFIG_FILENAME = "sandcastle.config.json";
 export const RUNNER_ROOT = path.resolve(import.meta.dirname, "..");
 
-const MODEL_SPEC_PATTERN = /^[^\s/#]+\/[^\s#]+(?:#[^\s#]+)?$/;
+const MODEL_SPEC_PATTERN = /^[^\s/#]+(?:\/[^\s/#]+)+(?:#[^\s#]+)?$/;
 
 export const ModelSpecSchema = z
   .string()
