@@ -6,7 +6,10 @@ const SpecIssueSchema = z.object({
   title: z.string(),
   body: z.string(),
   url: z.string().url(),
+  state: z.enum(["OPEN", "CLOSED"]),
 });
+
+export type SpecIssue = z.infer<typeof SpecIssueSchema>;
 
 const TicketIssueSchema = z.object({
   number: z.number().int().positive(),
@@ -36,7 +39,46 @@ export interface SpecContext {
   readonly specTitle: string;
   readonly specBody: string;
   readonly specUrl: string;
+  readonly isStandalone: boolean;
   readonly tickets: readonly TicketNode[];
+}
+
+export function buildSpecContext(
+  repoSlug: string,
+  spec: SpecIssue,
+  subIssues: readonly TicketNode[],
+): SpecContext {
+  if (subIssues.length === 0) {
+    return {
+      repoSlug,
+      specNumber: spec.number,
+      specTitle: spec.title,
+      specBody: spec.body,
+      specUrl: spec.url,
+      isStandalone: true,
+      tickets: [
+        {
+          number: spec.number,
+          title: spec.title,
+          body: spec.body,
+          url: spec.url,
+          state: spec.state,
+          blockedBy: [],
+        },
+      ],
+    };
+  }
+
+  const tickets = [...subIssues].sort((a, b) => a.number - b.number);
+  return {
+    repoSlug,
+    specNumber: spec.number,
+    specTitle: spec.title,
+    specBody: spec.body,
+    specUrl: spec.url,
+    isStandalone: false,
+    tickets,
+  };
 }
 
 export async function loadSpecGraph(repoPath: string, specNumber: number): Promise<SpecContext> {
@@ -48,7 +90,15 @@ export async function loadSpecGraph(repoPath: string, specNumber: number): Promi
 
   const specRaw = await mustExec(
     "gh",
-    ["issue", "view", String(specNumber), "--repo", repoSlug, "--json", "number,title,body,url"],
+    [
+      "issue",
+      "view",
+      String(specNumber),
+      "--repo",
+      repoSlug,
+      "--json",
+      "number,title,body,url,state",
+    ],
     repoPath,
   );
   const spec = SpecIssueSchema.parse(JSON.parse(specRaw));
@@ -98,16 +148,7 @@ export async function loadSpecGraph(repoPath: string, specNumber: number): Promi
     }),
   );
 
-  fetched.sort((a, b) => a.number - b.number);
-
-  return {
-    repoSlug,
-    specNumber: spec.number,
-    specTitle: spec.title,
-    specBody: spec.body,
-    specUrl: spec.url,
-    tickets: fetched,
-  };
+  return buildSpecContext(repoSlug, spec, fetched);
 }
 
 export function formatClosesFooter(
@@ -116,9 +157,10 @@ export function formatClosesFooter(
   specComplete: boolean,
 ): string {
   const unique = [...new Set(completedTicketNumbers)].sort((a, b) => a - b);
+  const ticketNumbers = specComplete ? unique.filter((n) => n !== specNumber) : unique;
   const lines = [
     ...(specComplete ? [`Closes #${specNumber}`] : []),
-    ...unique.map((n) => `Closes #${n}`),
+    ...ticketNumbers.map((n) => `Closes #${n}`),
   ];
   return lines.join("\n");
 }

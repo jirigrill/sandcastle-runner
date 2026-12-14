@@ -99,9 +99,11 @@ async function generateAndApplyPrBody(
   verifyOutput: string,
   skillsDir: string,
 ): Promise<void> {
-  const scopeDescription = specComplete
-    ? `all ${ctx.tickets.length} tickets`
-    : `ticket(s) ${completedTicketNumbers.map((n) => `#${n}`).join(", ")}`;
+  const scopeDescription = ctx.isStandalone
+    ? `standalone issue #${ctx.specNumber}`
+    : specComplete
+      ? `all ${ctx.tickets.length} tickets`
+      : `ticket(s) ${completedTicketNumbers.map((n) => `#${n}`).join(", ")}`;
 
   console.log(`Generating PR body via pr skill (${verifierModel})...`);
   const result = await run({
@@ -157,7 +159,9 @@ async function main(): Promise<void> {
   const config = parseCliArgs(process.argv.slice(2));
   const ctx = await loadSpecGraph(config.repoPath, config.specNumber);
 
-  console.log(`Spec #${ctx.specNumber}: ${ctx.specTitle}`);
+  console.log(
+    `Spec #${ctx.specNumber}: ${ctx.specTitle}${ctx.isStandalone ? " (standalone issue)" : ""}`,
+  );
   console.log(`Repo: ${ctx.repoSlug} (${config.repoPath})`);
   if (config.configPath !== null) {
     console.log(`Config: ${config.configPath}`);
@@ -296,51 +300,57 @@ async function main(): Promise<void> {
     completedTickets,
   );
 
-  // Final full-branch review on integration branch
-  console.log(
-    `\nAll ${ctx.tickets.length} tickets complete! Running final review (${config.verifierModels.join(", ")})...`,
-  );
-  const finalVerdict = await runConsensusReview({
-    runPrefix: `spec-${ctx.specNumber}-final-review`,
-    logPrefix: `[spec #${ctx.specNumber}]`,
-    reviewSubject: `final integration branch ${config.integrationBranch} for Spec #${ctx.specNumber} (${ctx.specTitle})`,
-    cwd: config.repoPath,
-    verifierModels: config.verifierModels,
-    promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
-    idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
-    skillsDir: config.skillsDir,
-    promptArgs: {
-      INTEGRATION_BRANCH: config.integrationBranch,
-      SPEC_NUMBER: String(ctx.specNumber),
-      SPEC_TITLE: ctx.specTitle,
-      SPEC_BODY: ctx.specBody,
-      SKILLS_DIR: config.skillsDir,
-    },
-  });
-
-  if (!finalVerdict.approved && finalVerdict.issues.length > 0) {
+  if (ctx.isStandalone) {
     console.log(
-      `Final review raised ${finalVerdict.issues.length} issue(s); running final Builder fix pass...`,
+      `\nStandalone issue #${ctx.specNumber} complete! Skipping redundant final review.`,
     );
-    await run({
-      name: `spec-${ctx.specNumber}-final-fix`,
+  } else {
+    // Final full-branch review on integration branch
+    console.log(
+      `\nAll ${ctx.tickets.length} tickets complete! Running final review (${config.verifierModels.join(", ")})...`,
+    );
+    const finalVerdict = await runConsensusReview({
+      runPrefix: `spec-${ctx.specNumber}-final-review`,
+      logPrefix: `[spec #${ctx.specNumber}]`,
+      reviewSubject: `final integration branch ${config.integrationBranch} for Spec #${ctx.specNumber} (${ctx.specTitle})`,
       cwd: config.repoPath,
-      agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-      sandbox: createSandbox(config.skillsDir),
-      hooks: createSandboxHooks(),
-      branchStrategy: { type: "head" },
-      maxIterations: 3,
-      promptFile: path.join(PROMPTS_DIR, "final-fix-prompt.md"),
+      verifierModels: config.verifierModels,
+      promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
+      idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+      skillsDir: config.skillsDir,
       promptArgs: {
         INTEGRATION_BRANCH: config.integrationBranch,
         SPEC_NUMBER: String(ctx.specNumber),
         SPEC_TITLE: ctx.specTitle,
-        ISSUES_BLOCK: finalVerdict.issues.map((i, idx) => `${idx + 1}. ${i}`).join("\n"),
+        SPEC_BODY: ctx.specBody,
+        SKILLS_DIR: config.skillsDir,
       },
     });
-    const postFixStatus = await mustExec("git", ["status", "--porcelain"], config.repoPath);
-    if (postFixStatus.length > 0) {
-      throw new Error(`Final fix pass left uncommitted changes:\n${postFixStatus}`);
+
+    if (!finalVerdict.approved && finalVerdict.issues.length > 0) {
+      console.log(
+        `Final review raised ${finalVerdict.issues.length} issue(s); running final Builder fix pass...`,
+      );
+      await run({
+        name: `spec-${ctx.specNumber}-final-fix`,
+        cwd: config.repoPath,
+        agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+        sandbox: createSandbox(config.skillsDir),
+        hooks: createSandboxHooks(),
+        branchStrategy: { type: "head" },
+        maxIterations: 3,
+        promptFile: path.join(PROMPTS_DIR, "final-fix-prompt.md"),
+        promptArgs: {
+          INTEGRATION_BRANCH: config.integrationBranch,
+          SPEC_NUMBER: String(ctx.specNumber),
+          SPEC_TITLE: ctx.specTitle,
+          ISSUES_BLOCK: finalVerdict.issues.map((i, idx) => `${idx + 1}. ${i}`).join("\n"),
+        },
+      });
+      const postFixStatus = await mustExec("git", ["status", "--porcelain"], config.repoPath);
+      if (postFixStatus.length > 0) {
+        throw new Error(`Final fix pass left uncommitted changes:\n${postFixStatus}`);
+      }
     }
   }
 
