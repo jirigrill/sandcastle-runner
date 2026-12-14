@@ -51,7 +51,7 @@ export interface RunnerDefaults {
 export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
   baseBranch: "main",
   builderModel: "opencode-go/deepseek-v4.1-flash#high",
-  verifierModels: ["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#high"],
+  verifierModels: ["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#xhigh"],
   maxRounds: 4,
   builderMaxIterations: 5,
   concurrency: 3,

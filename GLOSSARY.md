@@ -2,8 +2,8 @@
 
 Canonical domain vocabulary for `sandcastle-runner`. Use these terms consistently across code, prompts, tests, and issues.
 
-- **Spec** (`SpecContext`): A parent GitHub issue defining a feature or milestone together with its child `Ticket` sub-issues and dependency graph.
-- **Ticket** (`TicketNode`): A single GitHub sub-issue of a `Spec` with an optional list of `blockedBy` ticket numbers. Executed in its own isolated `Worktree` on branch `ticket/<number>`.
+- **Spec** (`SpecContext`): A parent GitHub issue defining a feature or milestone together with its child `Ticket` sub-issues and dependency graph. When a GitHub issue has no sub-issues (`isStandalone: true`), it is treated as a single-`Ticket` Spec and skips the redundant final `IntegrationBranch` review.
+- **Ticket** (`TicketNode`): A single GitHub sub-issue of a `Spec` (or the `Spec` issue itself when standalone) with an optional list of `blockedBy` ticket numbers. Executed in its own isolated `Worktree` on branch `ticket/<number>`.
 - **DAG Scheduler** (`runDagScheduler`): Bounded-concurrency scheduler that dispatches every unblocked `Ticket` across the dependency frontier without cancelling healthy siblings when one ticket fails.
 - **IntegrationBranch**: The target branch (default `integration/spec-<N>`, created from `baseBranch`) into which verified `Ticket` branches are merged (`--no-ff`) and from which the Spec PR is opened.
 - **Worktree**: An isolated git worktree managed by `@ai-hero/sandcastle` for a single `Ticket` pipeline run. By default (`resumeTicket: true`), existing commits ahead of the integration branch are preserved on retry; `--fresh` hard-resets.

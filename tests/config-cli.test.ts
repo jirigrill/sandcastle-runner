@@ -52,7 +52,7 @@ describe("config & CLI parsing", () => {
     expect(cfg.builderModel).toBe("opencode-go/deepseek-v4.1-flash#high");
     expect(cfg.verifierModels).toEqual([
       "opencode-go/hy4-flash#high",
-      "opencode-go/qwen3.8-flash#high",
+      "opencode-go/qwen3.8-flash#xhigh",
     ]);
     expect(cfg.maxRounds).toBe(4);
     expect(cfg.builderMaxIterations).toBe(5);
@@ -70,7 +70,7 @@ describe("config & CLI parsing", () => {
     expect(builtIn.builderModel).toBe("opencode-go/deepseek-v4.1-flash#high");
     expect(builtIn.verifierModels).toEqual([
       "opencode-go/hy4-flash#high",
-      "opencode-go/qwen3.8-flash#high",
+      "opencode-go/qwen3.8-flash#xhigh",
     ]);
   });
 
