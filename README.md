@@ -79,8 +79,8 @@ All user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.c
 | Parameter (`sandcastle.config.json`) | CLI Override | Default | Description |
 | --- | --- | --- | --- |
 | `baseBranch` | `--base-branch <branch>` | `"main"` | Base branch used to create/compare the integration branch |
-| `builderModel` | `--builder <model>` | `"opencode-go/deepseek-v4.1-flash"` | OpenCode model ID for Builder |
-| `verifierModels` | `--verifiers <m1,m2>` | `["opencode-go/hy4-flash", "opencode-go/qwen3.8-flash"]` | 1+ OpenCode model IDs for Verifiers (2+ enables peer debate & consensus) |
+| `builderModel` | `--builder <ModelSpec>` | `"opencode-go/deepseek-v4.1-flash#high"` | OpenCode `ModelSpec` (`provider/model[#effort]`) for Builder; omit `#<effort>` for provider default |
+| `verifierModels` | `--verifiers <ModelSpec,ModelSpec>` | `["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#high"]` | 1+ OpenCode `ModelSpec` entries (`provider/model[#effort]`) for Verifiers (2+ enables peer debate & consensus); effort is tuned per model or omitted for provider default |
 | `maxRounds` | `--max-rounds <n>` | `4` | Max Builder ↔ Verifier rounds per ticket |
 | `builderMaxIterations` | `--builder-iterations <n>` | `5` | Max Sandcastle iterations per Builder round |
 | `concurrency` | `--concurrency <n>` | `3` | Max parallel tickets scheduled across the DAG frontier |

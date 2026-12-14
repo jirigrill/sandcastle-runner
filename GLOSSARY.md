@@ -12,3 +12,4 @@ Canonical domain vocabulary for `sandcastle-runner`. Use these terms consistentl
 - **Verifier**: An OpenCode review agent running with full tools + web access (`verifierIdleTimeoutSeconds`, default `1200s`) that empirically audits a `Ticket` or `IntegrationBranch`.
 - **ConsensusReview** (`runConsensusReview`): Three-phase multi-`Verifier` protocol: (1) independent parallel reviews, (2) peer cross-critique/debate on disagreement, (3) single deduplicated consensus verdict for the `Builder`.
 - **RunnerConfig** (`CliConfig` / `sandcastle.config.json`): Merged runtime configuration resolved in order `CLI flags > --config or <repo>/sandcastle.config.json > sandcastle-runner/sandcastle.config.json > built-in defaults`.
+- **ModelSpec**: An OpenCode model identifier (`provider/model`) with an optional `#<effort>` reasoning-effort suffix (e.g. `provider/model#high`), used to configure `Builder` and `Verifier` models. _Avoid_: variant, thinking level.
