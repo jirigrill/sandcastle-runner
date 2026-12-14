@@ -24,7 +24,7 @@ import { AsyncMutex, cleanupOrphanedRepoProcesses, execCmd, mustExec } from "./s
 import { runTicketPipeline } from "./ticket-pipeline.js";
 import { runConsensusReview } from "./verifier.js";
 
-export const REQUIRED_SKILLS = ["tdd", "code-review", "pr"] as const;
+export const REQUIRED_SKILLS = ["tdd", "codebase-design", "code-review", "pr"] as const;
 
 export function formatMissingSkillsWarning(skillsDir: string): string | null {
   const missing = REQUIRED_SKILLS.filter(

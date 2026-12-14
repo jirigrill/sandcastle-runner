@@ -29,7 +29,7 @@ Read `AGENTS.md`, `GLOSSARY.md`, and `{{SKILLS_DIR}}/code-review/SKILL.md`. Insp
 - Unmet User Stories or Acceptance Criteria from Spec #{{SPEC_NUMBER}}
 - Violations of `AGENTS.md` or `GLOSSARY.md`
 - Security issues, memory leaks, or missing edge-case coverage
-- Minimality & abstraction quality: challenge whether the same functionality can be achieved with fewer lines of code, cleaner abstractions, and a smaller diff without dead code, duplicated logic, or unnecessary indirection
+- Minimality & abstraction quality: challenge whether the same functionality can be achieved with fewer lines of code, cleaner abstractions, and a smaller diff without dead code, duplicated logic, unnecessary indirection, or shallow pass-through modules that leak state or reconciliation into callers
 
 # ADVERSARIAL REVIEW DISCIPLINE (Staff+ Standard)
 
