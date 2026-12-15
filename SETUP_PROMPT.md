@@ -35,7 +35,11 @@ Follow these steps and ask me whenever a choice is needed:
      - Optional: if the repo has a `test:e2e` script using Playwright, check that Chromium is cached (`~/Library/Caches/ms-playwright`) or tell me to run `npx playwright install chromium`.
    - Create a `sandcastle.config.json` in the target repository (based on `sandcastle-runner/sandcastle.config.json`) with my chosen `builderModel`, `verifierModels`, `baseBranch`, and any overrides (`concurrency`, `maxRounds`, `builderMaxIterations`, `verifierIdleTimeoutSeconds`, `skillsDir`).
 
-5. **Smoke-test with `--dry-run`**
+5. **Install the runner skill into my harness (optional, recommended)**
+   - Offer to symlink `<path-to-sandcastle-runner>/skills/sandcastle-runner` into my coding agent's global skills directory (for example `~/.config/opencode/skills/sandcastle-runner`, `~/.gemini/config/skills/sandcastle-runner`, or `~/.claude/skills/sandcastle-runner`) so I can invoke `/sandcastle-runner <issue-url>` from any workspace.
+   - Do **not** place it in `~/.agents/skills/` (that directory is mounted into Sandcastle sandboxes for Builder/Verifier agents).
+
+6. **Smoke-test with `--dry-run`**
    - Ask me for an existing GitHub Spec issue number in the target repo (or explain how to create a parent issue with GitHub sub-issues).
    - Run:
      `pnpm --dir <path-to-sandcastle-runner> run:spec -- --repo <path-to-target-repo> --spec <issue-number> --dry-run`
