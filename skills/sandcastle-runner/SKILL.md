@@ -37,7 +37,7 @@ pnpm --dir <sandcastle-runner-path> run:spec -- --repo <target-repo-path> --spec
 - Pass `--ticket <M>` only when running a single sub-issue of a multi-ticket
   spec.
 - Forward extra flags (`--dry-run`, `--fresh`, `--no-pr`, `--config`,
-  `--base-branch`, `--integration`, `--builder`, `--verifiers`,
+  `--base-branch`, `--integration`, `--builder`, `--verifiers`, `--pr-model`,
   `--max-rounds`, `--builder-iterations`, `--concurrency`,
   `--verifier-timeout`, `--builder-full-tools`) only when the user asks for
   them.

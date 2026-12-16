@@ -15,6 +15,7 @@ export interface CliConfig {
   readonly integrationBranch: string;
   readonly builderModel: string;
   readonly verifierModels: readonly string[];
+  readonly prModel: string;
   readonly maxRounds: number;
   readonly builderMaxIterations: number;
   readonly concurrency: number;
@@ -29,7 +30,7 @@ export interface CliConfig {
 const USAGE =
   "Usage: pnpm run:spec -- --repo <path> --spec <issue-number> [--ticket <issue-number>] " +
   "[--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <ModelSpec>] " +
-  "[--verifiers <ModelSpec,ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
+  "[--verifiers <ModelSpec,ModelSpec>] [--pr-model <ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
   "[--verifier-timeout 1200] [--skills-dir <path>] [--builder-full-tools] [--fresh] [--no-pr] [--dry-run]\n" +
   "ModelSpec format: provider/model[#effort] (e.g. opencode-go/deepseek-v4.1-flash#high; omit #<effort> for provider default)";
 
@@ -119,6 +120,7 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
 
   const rawSkillsDir = flags.get("skills-dir") ?? fileCfg.skillsDir;
   const builderFlag = flags.get("builder");
+  const prModelFlag = flags.get("pr-model");
 
   return {
     repoPath,
@@ -135,6 +137,10 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
       flags.get("verifiers") ?? flags.get("verifier"),
       fileCfg.verifierModels ?? DEFAULT_RUNNER_CONFIG.verifierModels,
     ),
+    prModel:
+      prModelFlag !== undefined
+        ? parseModelSpec(prModelFlag, "pr-model")
+        : (fileCfg.prModel ?? DEFAULT_RUNNER_CONFIG.prModel),
     maxRounds: parsePositiveInt(
       flags.get("max-rounds"),
       fileCfg.maxRounds ?? DEFAULT_RUNNER_CONFIG.maxRounds,

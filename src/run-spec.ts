@@ -271,7 +271,7 @@ async function main(): Promise<void> {
         const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
         await generateAndApplyPrBody(
           config.repoPath,
-          config.verifierModels[0]!,
+          config.prModel,
           config.integrationBranch,
           ctx,
           draftPrUrl,
@@ -378,7 +378,7 @@ async function main(): Promise<void> {
       const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
       await generateAndApplyPrBody(
         config.repoPath,
-        config.verifierModels[0]!,
+        config.prModel,
         config.integrationBranch,
         ctx,
         draftPrUrl,

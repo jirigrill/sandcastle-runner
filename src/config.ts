@@ -21,6 +21,7 @@ export const SandcastleConfigFileSchema = z
     baseBranch: z.string().min(1).optional(),
     builderModel: ModelSpecSchema.optional(),
     verifierModels: z.array(ModelSpecSchema).min(1).optional(),
+    prModel: ModelSpecSchema.optional(),
     maxRounds: z.number().int().positive().optional(),
     builderMaxIterations: z.number().int().positive().optional(),
     concurrency: z.number().int().positive().optional(),
@@ -38,6 +39,7 @@ export interface RunnerDefaults {
   readonly baseBranch: string;
   readonly builderModel: string;
   readonly verifierModels: readonly string[];
+  readonly prModel: string;
   readonly maxRounds: number;
   readonly builderMaxIterations: number;
   readonly concurrency: number;
@@ -52,6 +54,7 @@ export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
   baseBranch: "main",
   builderModel: "opencode-go/deepseek-v4.1-flash#high",
   verifierModels: ["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#xhigh"],
+  prModel: "opencode-go/qwen3.8-flash#xhigh",
   maxRounds: 4,
   builderMaxIterations: 5,
   concurrency: 3,

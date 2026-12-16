@@ -5,6 +5,7 @@
     "opencode-go/hy4-flash#high",
     "opencode-go/qwen3.8-flash#xhigh"
   ],
+  "prModel": "opencode-go/qwen3.8-flash#xhigh",
   "maxRounds": 4,
   "builderMaxIterations": 5,
   "concurrency": 3,
