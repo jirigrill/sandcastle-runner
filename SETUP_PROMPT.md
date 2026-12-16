@@ -33,7 +33,7 @@ Follow these steps and ask me whenever a choice is needed:
      - `.sandcastle/.gitignore` ignoring `logs/`, `worktrees/`, and `.env` (create it if missing).
      - A fast, zero-network `pnpm verify` script in `package.json` (used as the deterministic gate after every Builder round).
      - Optional: if the repo has a `test:e2e` script using Playwright, check that Chromium is cached (`~/Library/Caches/ms-playwright`) or tell me to run `npx playwright install chromium`.
-   - Create a `sandcastle.config.json` in the target repository (based on `sandcastle-runner/sandcastle.config.json`) with my chosen `builderModel`, `verifierModels`, `baseBranch`, and any overrides (`concurrency`, `maxRounds`, `builderMaxIterations`, `verifierIdleTimeoutSeconds`, `skillsDir`).
+   - Create a `sandcastle.config.json` in the target repository (based on `sandcastle-runner/sandcastle.config.json`) with my chosen `builderModel`, `verifierModels`, `prModel`, `baseBranch`, and any overrides (`concurrency`, `maxRounds`, `builderMaxIterations`, `verifierIdleTimeoutSeconds`, `skillsDir`).
 
 5. **Install the runner skill into my harness (optional, recommended)**
    - Offer to symlink `<path-to-sandcastle-runner>/skills/sandcastle-runner` into my coding agent's global skills directory (for example `~/.config/opencode/skills/sandcastle-runner`, `~/.gemini/config/skills/sandcastle-runner`, or `~/.claude/skills/sandcastle-runner`) so I can invoke `/sandcastle-runner <issue-url>` from any workspace.

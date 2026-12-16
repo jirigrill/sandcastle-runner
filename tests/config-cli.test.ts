@@ -54,6 +54,7 @@ describe("config & CLI parsing", () => {
       "opencode-go/hy4-flash#high",
       "opencode-go/qwen3.8-flash#xhigh",
     ]);
+    expect(cfg.prModel).toBe("opencode-go/qwen3.8-flash#xhigh");
     expect(cfg.maxRounds).toBe(4);
     expect(cfg.builderMaxIterations).toBe(5);
     expect(cfg.concurrency).toBe(3);
@@ -72,6 +73,7 @@ describe("config & CLI parsing", () => {
       "opencode-go/hy4-flash#high",
       "opencode-go/qwen3.8-flash#xhigh",
     ]);
+    expect(builtIn.prModel).toBe("opencode-go/qwen3.8-flash#xhigh");
   });
 
   it("prefers target repo sandcastle.config.json and lets CLI flags override it", () => {
@@ -83,6 +85,7 @@ describe("config & CLI parsing", () => {
         baseBranch: "develop",
         builderModel: "opencode/repo-builder",
         verifierModels: ["opencode/repo-verifier"],
+        prModel: "opencode/repo-pr",
         verifierIdleTimeoutSeconds: 900,
         builderShellOnly: false,
         noPr: true,
@@ -95,6 +98,7 @@ describe("config & CLI parsing", () => {
     expect(fromRepo.baseBranch).toBe("develop");
     expect(fromRepo.builderModel).toBe("opencode/repo-builder");
     expect(fromRepo.verifierModels).toEqual(["opencode/repo-verifier"]);
+    expect(fromRepo.prModel).toBe("opencode/repo-pr");
     expect(fromRepo.verifierIdleTimeoutSeconds).toBe(900);
     expect(fromRepo.builderShellOnly).toBe(false);
     expect(fromRepo.noPr).toBe(true);
@@ -112,6 +116,8 @@ describe("config & CLI parsing", () => {
       "opencode/cli-builder",
       "--verifiers",
       "opencode/v1,opencode/v2",
+      "--pr-model",
+      "opencode/cli-pr",
       "--verifier-timeout",
       "1800",
       "--fresh",
@@ -120,6 +126,7 @@ describe("config & CLI parsing", () => {
     expect(overridden.baseBranch).toBe("release");
     expect(overridden.builderModel).toBe("opencode/cli-builder");
     expect(overridden.verifierModels).toEqual(["opencode/v1", "opencode/v2"]);
+    expect(overridden.prModel).toBe("opencode/cli-pr");
     expect(overridden.verifierIdleTimeoutSeconds).toBe(1800);
     expect(overridden.resumeTicket).toBe(false);
     expect(overridden.builderShellOnly).toBe(false);
@@ -188,6 +195,12 @@ describe("config & CLI parsing", () => {
       expect(() =>
         parseCliArgs(["--repo", repo, "--spec", "15", "--config", verifierCfg]),
       ).toThrow(/Invalid config[\s\S]*ModelSpec/i);
+
+      const prCfg = path.join(repo, "bad-pr.json");
+      writeFileSync(prCfg, JSON.stringify({ prModel: badSpec }));
+      expect(() =>
+        parseCliArgs(["--repo", repo, "--spec", "15", "--config", prCfg]),
+      ).toThrow(/Invalid config[\s\S]*ModelSpec/i);
     }
   });
 
@@ -202,6 +215,10 @@ describe("config & CLI parsing", () => {
       expect(() =>
         parseCliArgs(["--repo", repo, "--spec", "15", "--dry-run", "--verifiers", badSpec]),
       ).toThrow(/--verifiers[\s\S]*ModelSpec/i);
+
+      expect(() =>
+        parseCliArgs(["--repo", repo, "--spec", "15", "--dry-run", "--pr-model", badSpec]),
+      ).toThrow(/--pr-model[\s\S]*ModelSpec/i);
 
       expect(() =>
         parseCliArgs([
