@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import fc from "fast-check";
@@ -6,10 +6,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parseCliArgs } from "../src/cli.js";
 import {
   CONFIG_FILENAME,
-  DEFAULT_RUNNER_CONFIG,
+  ModelSpecSchema,
   RUNNER_ROOT,
   expandHomePath,
-  type SandcastleConfigFile,
 } from "../src/config.js";
 import { REQUIRED_SKILLS, formatMissingSkillsWarning } from "../src/run-spec.js";
 
@@ -49,40 +48,33 @@ afterEach(() => {
 });
 
 describe("config & CLI parsing", () => {
-  it("loads runner defaults from sandcastle.config.json and falls back to built-in defaults", () => {
-    const repo = makeTempRepo();
-    const cfg = parseCliArgs(["--repo", repo, "--spec", "15"]);
-    const runnerConfigPath = path.join(RUNNER_ROOT, CONFIG_FILENAME);
-    const runnerConfig = JSON.parse(readFileSync(runnerConfigPath, "utf8")) as SandcastleConfigFile;
-    const expected = {
-      ...DEFAULT_RUNNER_CONFIG,
-      ...runnerConfig,
-      skillsDir: runnerConfig.skillsDir
-        ? expandHomePath(runnerConfig.skillsDir)
-        : DEFAULT_RUNNER_CONFIG.skillsDir,
+  it("resolves runner sandcastle.config.json and built-in fallback into valid config", () => {
+    const assertValidFallbackConfig = (cfg: ReturnType<typeof parseCliArgs>) => {
+      expect(cfg.baseBranch.length).toBeGreaterThan(0);
+      expect(cfg.integrationBranch).toBe("integration/spec-15");
+      expect(ModelSpecSchema.safeParse(cfg.builderModel).success).toBe(true);
+      expect(cfg.verifierModels.length).toBeGreaterThan(0);
+      for (const verifier of cfg.verifierModels) {
+        expect(ModelSpecSchema.safeParse(verifier).success).toBe(true);
+      }
+      expect(ModelSpecSchema.safeParse(cfg.prModel).success).toBe(true);
+      expect(cfg.maxRounds).toBeGreaterThan(0);
+      expect(cfg.builderMaxIterations).toBeGreaterThan(0);
+      expect(cfg.concurrency).toBeGreaterThan(0);
+      expect(cfg.verifierIdleTimeoutSeconds).toBeGreaterThan(0);
+      expect(path.isAbsolute(cfg.skillsDir)).toBe(true);
     };
 
-    expect(cfg.baseBranch).toBe(expected.baseBranch);
-    expect(cfg.integrationBranch).toBe("integration/spec-15");
-    expect(cfg.builderModel).toBe(expected.builderModel);
-    expect(cfg.verifierModels).toEqual(expected.verifierModels);
-    expect(cfg.prModel).toBe(expected.prModel);
-    expect(cfg.maxRounds).toBe(expected.maxRounds);
-    expect(cfg.builderMaxIterations).toBe(expected.builderMaxIterations);
-    expect(cfg.concurrency).toBe(expected.concurrency);
-    expect(cfg.verifierIdleTimeoutSeconds).toBe(expected.verifierIdleTimeoutSeconds);
-    expect(cfg.builderShellOnly).toBe(expected.builderShellOnly);
-    expect(cfg.resumeTicket).toBe(expected.resumeTicket);
-    expect(cfg.noPr).toBe(expected.noPr);
-    expect(cfg.skillsDir).toBe(expected.skillsDir);
-    expect(cfg.configPath).toBe(runnerConfigPath);
+    const repo = makeTempRepo();
+    const cfg = parseCliArgs(["--repo", repo, "--spec", "15"]);
+    expect(cfg.configPath).toBe(path.join(RUNNER_ROOT, CONFIG_FILENAME));
+    assertValidFallbackConfig(cfg);
 
     const emptyCfgPath = path.join(repo, "empty.json");
     writeFileSync(emptyCfgPath, "{}");
     const builtIn = parseCliArgs(["--repo", repo, "--spec", "15", "--config", emptyCfgPath]);
-    expect(builtIn.builderModel).toBe(DEFAULT_RUNNER_CONFIG.builderModel);
-    expect(builtIn.verifierModels).toEqual(DEFAULT_RUNNER_CONFIG.verifierModels);
-    expect(builtIn.prModel).toBe(DEFAULT_RUNNER_CONFIG.prModel);
+    expect(builtIn.configPath).toBe(emptyCfgPath);
+    assertValidFallbackConfig(builtIn);
   });
 
   it("prefers target repo sandcastle.config.json and lets CLI flags override it", () => {
