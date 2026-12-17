@@ -46,24 +46,12 @@ export async function prepareTicketWorktreeBranch(
   return { resumed: false };
 }
 
-export interface DeterministicGateOptions {
-  readonly verifyCommand?: string;
-}
-
 export async function runDeterministicGates(
   worktreePath: string,
   branch: string,
   baseSha: string,
-  verifyCommandOrOptions: string | DeterministicGateOptions = DEFAULT_VERIFY_COMMAND,
-  maybeVerifyCommand?: string,
+  verifyCommand: string = DEFAULT_VERIFY_COMMAND,
 ): Promise<string | null> {
-  const verifyCommand =
-    maybeVerifyCommand ??
-    (typeof verifyCommandOrOptions === "string"
-      ? verifyCommandOrOptions
-      : verifyCommandOrOptions.verifyCommand) ??
-    DEFAULT_VERIFY_COMMAND;
-
   const dirty = await mustExec("git", ["status", "--porcelain"], worktreePath);
   if (dirty.length > 0) {
     return `Working tree is not clean. Commit all changes cleanly on \`${branch}\` before finishing:\n\`\`\`\n${dirty}\n\`\`\``;
@@ -73,15 +61,7 @@ export async function runDeterministicGates(
     return `No new commits were created on \`${branch}\` ahead of \`${baseSha}\`. Implement the ticket and commit your changes.`;
   }
 
-  const diffNamesRaw = await mustExec(
-    "git",
-    ["diff", "--name-only", `${baseSha}..HEAD`],
-    worktreePath,
-  );
-  const changedFiles = diffNamesRaw
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  const changedFiles = await changedFilesBetween(worktreePath, baseSha);
 
   if (changedFiles.includes("pnpm-lock.yaml")) {
     const installRes = await execCmd("pnpm", ["install", "--ignore-scripts"], worktreePath);

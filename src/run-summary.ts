@@ -3,7 +3,6 @@ import path from "node:path";
 import { SANDCASTLE_LOGS_SUBDIR } from "./verification-evidence.js";
 
 export const RUN_SUMMARY_FILENAME = "run-summary.json";
-export const RUN_SUMMARY_RELATIVE_PATH = path.join(SANDCASTLE_LOGS_SUBDIR, RUN_SUMMARY_FILENAME);
 
 export type TicketRunStatus = "merged" | "failed" | "skipped";
 export type RunStatus = "success" | "failed";
@@ -103,15 +102,13 @@ export function formatRunSummary(summary: RunSummary): string {
   return `${JSON.stringify(summary, null, 2)}\n`;
 }
 
-export function persistRunSummary(repoPath: string, summary: RunSummary): string {
+export function writeRunSummary(repoPath: string, summary: RunSummary): string {
   const logsDir = path.join(repoPath, SANDCASTLE_LOGS_SUBDIR);
   mkdirSync(logsDir, { recursive: true });
   const summaryPath = path.join(logsDir, RUN_SUMMARY_FILENAME);
   writeFileSync(summaryPath, formatRunSummary(summary), "utf8");
   return summaryPath;
 }
-
-export const writeRunSummary = persistRunSummary;
 
 export function makeSkippedTicketSummary(ticket: {
   readonly number: number;

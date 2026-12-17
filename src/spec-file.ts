@@ -13,7 +13,7 @@ const OfflineTicketSchema = z
   })
   .strict();
 
-export const OfflineSpecFileSchema = z
+const OfflineSpecFileSchema = z
   .object({
     specNumber: z.number().int().positive(),
     specTitle: z
@@ -29,8 +29,6 @@ export const OfflineSpecFileSchema = z
   })
   .strict();
 
-export type OfflineSpecFile = z.infer<typeof OfflineSpecFileSchema>;
-
 function formatSchemaIssues(filePath: string | undefined, issues: z.core.$ZodIssue[]): string {
   const label = filePath ?? "<spec-file>";
   return (
@@ -41,7 +39,7 @@ function formatSchemaIssues(filePath: string | undefined, issues: z.core.$ZodIss
   );
 }
 
-export function parseSpecFile(raw: string, filePath?: string): SpecContext {
+function parseSpecFile(raw: string, filePath?: string): SpecContext {
   const label = filePath ?? "<spec-file>";
   let parsedJson: unknown;
   try {
