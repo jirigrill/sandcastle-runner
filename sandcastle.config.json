@@ -2,8 +2,8 @@
   "baseBranch": "main",
   "builderModel": "opencode-go/deepseek-v4.1-flash#high",
   "verifierModels": [
-    "opencode-go/hy4-flash#high",
-    "opencode-go/qwen3.8-flash#xhigh"
+    "opencode-go/qwen3.8-flash#xhigh",
+    "opencode-go/hy4-flash#high"
   ],
   "prModel": "opencode-go/qwen3.8-flash#xhigh",
   "maxRounds": 4,
