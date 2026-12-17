@@ -5,11 +5,13 @@ import {
   expandHomePath,
   loadConfigFile,
 } from "./config.js";
+import { loadSpecFile } from "./spec-file.js";
 
 export interface CliConfig {
   readonly repoPath: string;
   readonly configPath: string | null;
   readonly specNumber: number;
+  readonly specFile: string | null;
   readonly ticketNumber: number | undefined;
   readonly baseBranch: string;
   readonly integrationBranch: string;
@@ -25,13 +27,15 @@ export interface CliConfig {
   readonly builderShellOnly: boolean;
   readonly noPr: boolean;
   readonly resumeTicket: boolean;
+  readonly verifyCommand: string;
+  readonly allowWeb: boolean;
 }
 
 const USAGE =
-  "Usage: pnpm run:spec -- --repo <path> --spec <issue-number> [--ticket <issue-number>] " +
+  "Usage: pnpm run:spec -- --repo <path> (--spec <issue-number> | --spec-file <path>) [--ticket <issue-number>] " +
   "[--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <ModelSpec>] " +
   "[--verifiers <ModelSpec,ModelSpec>] [--pr-model <ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
-  "[--verifier-timeout 1200] [--skills-dir <path>] [--builder-full-tools] [--fresh] [--no-pr] [--dry-run]\n" +
+  "[--verifier-timeout 1200] [--skills-dir <path>] [--verify-command <sh-command>] [--builder-full-tools] [--no-web] [--fresh] [--no-pr] [--dry-run]\n" +
   "ModelSpec format: provider/model[#effort] (e.g. opencode-go/deepseek-v4.1-flash#high; omit #<effort> for provider default)";
 
 function parseModelSpec(raw: string, flagName: string): string {
@@ -67,12 +71,21 @@ function parsePositiveInt(raw: string | undefined, fallback: number, flagName: s
   return value;
 }
 
+function normalizeVerifyCommand(raw: string, sourceLabel: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    throw new Error(`${sourceLabel} must be a non-empty verification command.\n${USAGE}`);
+  }
+  return trimmed;
+}
+
 export function parseCliArgs(argv: readonly string[]): CliConfig {
   const flags = new Map<string, string>();
   let dryRun = false;
   let builderShellOnlyOverride: boolean | undefined;
   let noPrOverride: boolean | undefined;
   let resumeTicketOverride: boolean | undefined;
+  let allowWebOverride: boolean | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -95,6 +108,10 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
       resumeTicketOverride = false;
       continue;
     }
+    if (arg === "--no-web") {
+      allowWebOverride = false;
+      continue;
+    }
     if (!arg.startsWith("--")) {
       throw new Error(`Unexpected positional argument: "${arg}"\n${USAGE}`);
     }
@@ -107,10 +124,28 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   }
 
   const specRaw = flags.get("spec");
-  if (specRaw === undefined) {
-    throw new Error(`Missing required --spec flag.\n${USAGE}`);
+  const specFileRaw = flags.get("spec-file");
+  if (specRaw !== undefined && specFileRaw !== undefined) {
+    throw new Error(
+      `--spec and --spec-file are mutually exclusive; provide exactly one.\n${USAGE}`,
+    );
   }
-  const specNumber = parsePositiveInt(specRaw, 0, "spec");
+  if (specRaw === undefined && specFileRaw === undefined) {
+    throw new Error(
+      `Missing required --spec or --spec-file flag; provide exactly one.\n${USAGE}`,
+    );
+  }
+
+  let specNumber: number;
+  let specFile: string | null = null;
+  if (specRaw !== undefined) {
+    specNumber = parsePositiveInt(specRaw, 0, "spec");
+  } else {
+    const resolvedSpecFile = expandHomePath(specFileRaw!);
+    specNumber = loadSpecFile(resolvedSpecFile).specNumber;
+    specFile = resolvedSpecFile;
+  }
+
   const ticketRaw = flags.get("ticket");
   const ticketNumber =
     ticketRaw !== undefined ? parsePositiveInt(ticketRaw, 0, "ticket") : undefined;
@@ -121,11 +156,19 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   const rawSkillsDir = flags.get("skills-dir") ?? fileCfg.skillsDir;
   const builderFlag = flags.get("builder");
   const prModelFlag = flags.get("pr-model");
+  const verifyCommandFlag = flags.get("verify-command");
+  const rawVerifyCommand =
+    verifyCommandFlag ?? fileCfg.verifyCommand ?? DEFAULT_RUNNER_CONFIG.verifyCommand;
+  const verifyCommand = normalizeVerifyCommand(
+    rawVerifyCommand,
+    verifyCommandFlag !== undefined ? "--verify-command" : "verifyCommand",
+  );
 
   return {
     repoPath,
     configPath,
     specNumber,
+    specFile,
     ticketNumber,
     baseBranch: flags.get("base-branch") ?? fileCfg.baseBranch ?? DEFAULT_RUNNER_CONFIG.baseBranch,
     integrationBranch: flags.get("integration") ?? `integration/spec-${specNumber}`,
@@ -166,8 +209,10 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     dryRun,
     builderShellOnly:
       builderShellOnlyOverride ?? fileCfg.builderShellOnly ?? DEFAULT_RUNNER_CONFIG.builderShellOnly,
-    noPr: noPrOverride ?? fileCfg.noPr ?? DEFAULT_RUNNER_CONFIG.noPr,
+    noPr: specFile !== null ? true : (noPrOverride ?? fileCfg.noPr ?? DEFAULT_RUNNER_CONFIG.noPr),
     resumeTicket:
       resumeTicketOverride ?? fileCfg.resumeTicket ?? DEFAULT_RUNNER_CONFIG.resumeTicket,
+    verifyCommand,
+    allowWeb: allowWebOverride ?? fileCfg.allowWeb ?? DEFAULT_RUNNER_CONFIG.allowWeb,
   };
 }

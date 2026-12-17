@@ -53,6 +53,10 @@ export async function execCmd(
   }
 }
 
+export async function execShellCommand(command: string, cwd: string): Promise<ExecResult> {
+  return execCmd("sh", ["-lc", command], cwd);
+}
+
 export async function mustExec(
   cmd: string,
   args: readonly string[],

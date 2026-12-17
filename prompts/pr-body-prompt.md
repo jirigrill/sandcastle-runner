@@ -8,7 +8,7 @@ Do NOT edit files or create commits.
 
 1. Read `{{SKILLS_DIR}}/pr/SKILL.md` and `GLOSSARY.md` in the repository root.
 2. Follow every template section, formatting rule, and guidance in `{{SKILLS_DIR}}/pr/SKILL.md` strictly without omitting any required element.
-3. Quote observed verification results directly from the per-command verification summary below. If you need additional detail beyond a command's bounded tail, read or search its referenced full log file under `.sandcastle/logs/` — do NOT re-run `pnpm verify` or `pnpm test:e2e`.
+3. Quote observed verification results directly from the per-command verification summary below. If you need additional detail beyond a command's bounded tail, read or search its referenced full log file under `.sandcastle/logs/` — do NOT re-run `{{VERIFY_COMMAND}}` or `pnpm test:e2e`.
 4. Do NOT include `Closes #...` lines — the orchestrator appends accurate issue-closing footers automatically.
 
 # CONTEXT
