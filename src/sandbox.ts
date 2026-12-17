@@ -16,6 +16,13 @@ const OPENCODE_CONFIG_CONTENT = JSON.stringify({
   },
 });
 
+const OPENCODE_NO_WEB_CONFIG_CONTENT = JSON.stringify({
+  permission: {
+    websearch: "deny",
+    webfetch: "deny",
+  },
+});
+
 const OPENCODE_SHELL_ONLY_CONFIG_CONTENT = JSON.stringify({
   permission: {
     "*": "deny",
@@ -31,15 +38,44 @@ export const PLAYWRIGHT_CACHE_DIR = path.join(homedir(), "Library/Caches/ms-play
 
 export interface CreateAgentOptions {
   readonly shellOnly?: boolean;
+  readonly allowWeb?: boolean;
   readonly playwrightCacheDir?: string;
 }
 
+export function resolveXdgDataHome(env: NodeJS.ProcessEnv = process.env): string | null {
+  const raw = env.XDG_DATA_HOME;
+  if (raw === undefined || raw.trim().length === 0) {
+    return null;
+  }
+  return raw;
+}
+
+export function resolveXdgDataHomeMount(
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly hostPath: string; readonly sandboxPath: string } | null {
+  const xdgDataHome = resolveXdgDataHome(env);
+  if (xdgDataHome === null) {
+    return null;
+  }
+  mkdirSync(xdgDataHome, { recursive: true });
+  return { hostPath: xdgDataHome, sandboxPath: xdgDataHome };
+}
+
 export function buildAgentEnv(options?: CreateAgentOptions): Record<string, string> {
+  let opencodeConfig = OPENCODE_CONFIG_CONTENT;
+  if (options?.shellOnly) {
+    opencodeConfig = OPENCODE_SHELL_ONLY_CONFIG_CONTENT;
+  } else if (options?.allowWeb === false) {
+    opencodeConfig = OPENCODE_NO_WEB_CONFIG_CONTENT;
+  }
+
   const env: Record<string, string> = {
-    OPENCODE_CONFIG_CONTENT: options?.shellOnly
-      ? OPENCODE_SHELL_ONLY_CONFIG_CONTENT
-      : OPENCODE_CONFIG_CONTENT,
+    OPENCODE_CONFIG_CONTENT: opencodeConfig,
   };
+  const xdgDataHome = resolveXdgDataHome();
+  if (xdgDataHome !== null) {
+    env.XDG_DATA_HOME = xdgDataHome;
+  }
   const cacheDir = options?.playwrightCacheDir ?? PLAYWRIGHT_CACHE_DIR;
   if (existsSync(cacheDir)) {
     env.PLAYWRIGHT_BROWSERS_PATH = cacheDir;
@@ -122,6 +158,10 @@ export function createSandbox(skillsDir: string = SKILLS_DIR) {
       sandboxPath: PLAYWRIGHT_CACHE_DIR,
       readonly: true,
     });
+  }
+  const xdgDataHomeMount = resolveXdgDataHomeMount();
+  if (xdgDataHomeMount !== null) {
+    mounts.push(xdgDataHomeMount);
   }
 
   // pnpm v12+ ignores TMPDIR and writes store locks to /private/tmp/pnpm-store-operation-locks-<uid>

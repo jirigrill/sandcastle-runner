@@ -6,6 +6,7 @@ import { DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS } from "./verifier.js";
 
 export const CONFIG_FILENAME = "sandcastle.config.json";
 export const RUNNER_ROOT = path.resolve(import.meta.dirname, "..");
+export const DEFAULT_VERIFY_COMMAND = "pnpm verify";
 
 const MODEL_SPEC_PATTERN = /^[^\s/#]+(?:\/[^\s/#]+)+(?:#[^\s#]+)?$/;
 
@@ -29,6 +30,11 @@ export const SandcastleConfigFileSchema = z
     builderShellOnly: z.boolean().optional(),
     resumeTicket: z.boolean().optional(),
     noPr: z.boolean().optional(),
+    verifyCommand: z
+      .string()
+      .refine((value) => value.trim().length > 0, "verifyCommand must be non-empty")
+      .optional(),
+    allowWeb: z.boolean().optional(),
     skillsDir: z.string().min(1).optional(),
   })
   .strict();
@@ -47,6 +53,8 @@ export interface RunnerDefaults {
   readonly builderShellOnly: boolean;
   readonly resumeTicket: boolean;
   readonly noPr: boolean;
+  readonly verifyCommand: string;
+  readonly allowWeb: boolean;
   readonly skillsDir: string;
 }
 
@@ -62,6 +70,8 @@ export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
   builderShellOnly: true,
   resumeTicket: true,
   noPr: false,
+  verifyCommand: DEFAULT_VERIFY_COMMAND,
+  allowWeb: true,
   skillsDir: path.join(homedir(), ".agents/skills"),
 };
 

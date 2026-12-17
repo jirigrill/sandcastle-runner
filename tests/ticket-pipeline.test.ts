@@ -1,5 +1,8 @@
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildAgentEnv, createAgent } from "../src/sandbox.js";
+import { buildAgentEnv, createAgent, resolveXdgDataHomeMount } from "../src/sandbox.js";
 import { buildFeedbackBlock } from "../src/ticket-pipeline.js";
 import { DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS, ReviewSchema } from "../src/verifier.js";
 
@@ -42,5 +45,56 @@ describe("pipeline & verifier contracts", () => {
 
     expect(command).toMatch(/--model\s+['"]?opencode-go\/deepseek-v4\.1-flash#high['"]?/);
     expect(command).not.toContain("--variant");
+  });
+});
+
+describe("ticket #16 sandbox environment", () => {
+  it("disables websearch and webfetch for Verifier sessions when allowWeb is false", () => {
+    const denied = JSON.parse(
+      buildAgentEnv({ shellOnly: false, allowWeb: false }).OPENCODE_CONFIG_CONTENT!,
+    );
+    expect(denied.websearch).toBeUndefined();
+    expect(denied.permission).toEqual({ websearch: "deny", webfetch: "deny" });
+
+    const allowed = JSON.parse(
+      buildAgentEnv({ shellOnly: false, allowWeb: true }).OPENCODE_CONFIG_CONTENT!,
+    );
+    expect(allowed.websearch).toEqual({ provider: "random" });
+    expect(allowed.permission).toEqual({ websearch: "allow", webfetch: "allow" });
+
+    const shellOnly = JSON.parse(
+      buildAgentEnv({ shellOnly: true, allowWeb: false }).OPENCODE_CONFIG_CONTENT!,
+    );
+    expect(shellOnly.websearch).toBeUndefined();
+    expect(shellOnly.permission).toEqual({ "*": "deny", shell: "allow" });
+  });
+
+  it("forwards XDG_DATA_HOME into agent env and sandbox mounts only when set", async () => {
+    const original = process.env.XDG_DATA_HOME;
+    const tempDir = mkdtempSync(path.join(tmpdir(), "sandcastle-xdg-"));
+    try {
+      delete process.env.XDG_DATA_HOME;
+      expect(buildAgentEnv()).not.toHaveProperty("XDG_DATA_HOME");
+      expect(resolveXdgDataHomeMount()).toBeNull();
+
+      process.env.XDG_DATA_HOME = "";
+      expect(buildAgentEnv()).not.toHaveProperty("XDG_DATA_HOME");
+      expect(resolveXdgDataHomeMount()).toBeNull();
+
+      const xdgPath = path.join(tempDir, "nested", "xdg");
+      process.env.XDG_DATA_HOME = xdgPath;
+      expect(buildAgentEnv().XDG_DATA_HOME).toBe(xdgPath);
+
+      const mount = resolveXdgDataHomeMount();
+      expect(mount).toEqual({ hostPath: xdgPath, sandboxPath: xdgPath });
+      expect(existsSync(xdgPath)).toBe(true);
+    } finally {
+      if (original === undefined) {
+        delete process.env.XDG_DATA_HOME;
+      } else {
+        process.env.XDG_DATA_HOME = original;
+      }
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

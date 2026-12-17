@@ -4,7 +4,11 @@ import { fileURLToPath } from "node:url";
 import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { parseCliArgs } from "./cli.js";
-import { DEFAULT_MAX_FINAL_REVIEW_ROUNDS, finalizeIntegrationBranch } from "./finalization.js";
+import {
+  DEFAULT_MAX_FINAL_REVIEW_ROUNDS,
+  finalizeIntegrationBranch,
+  type FinalVerificationOutcome,
+} from "./finalization.js";
 import {
   ensureDraftPr,
   formatClosesFooter,
@@ -14,6 +18,14 @@ import {
   type SpecContext,
 } from "./github.js";
 import {
+  buildRunSummary,
+  makeSkippedTicketSummary,
+  writeRunSummary,
+  type FinalIntegrationReviewSummary,
+  type RunStatus,
+  type TicketRunSummary,
+} from "./run-summary.js";
+import {
   PLAYWRIGHT_CACHE_DIR,
   PROMPTS_DIR,
   createAgent,
@@ -21,7 +33,14 @@ import {
   createSandboxHooks,
 } from "./sandbox.js";
 import { runDagScheduler } from "./scheduler.js";
-import { AsyncMutex, cleanupOrphanedRepoProcesses, execCmd, mustExec } from "./shell.js";
+import { loadSpecFile } from "./spec-file.js";
+import {
+  AsyncMutex,
+  cleanupOrphanedRepoProcesses,
+  execCmd,
+  execShellCommand,
+  mustExec,
+} from "./shell.js";
 import { runTicketPipeline } from "./ticket-pipeline.js";
 import {
   captureVerificationEvidence,
@@ -74,6 +93,63 @@ function hasScript(repoPath: string, scriptName: string): boolean {
   }
 }
 
+export async function runHostFinalVerification(
+  repoPath: string,
+  specNumber: number,
+  verifyCommand: string,
+): Promise<FinalVerificationOutcome> {
+  const entries: PersistedVerificationEvidence[] = [];
+
+  const verifyRes = await execShellCommand(verifyCommand, repoPath);
+  const verifyEntry = persistVerificationCommandOutput(repoPath, {
+    command: verifyCommand,
+    logFileName: `spec-${specNumber}-verify.log`,
+    exitCode: verifyRes.exitCode,
+    stdout: verifyRes.stdout,
+    stderr: verifyRes.stderr,
+  });
+  entries.push(verifyEntry);
+
+  if (verifyRes.exitCode !== 0) {
+    return {
+      passed: false,
+      summary: formatVerificationEvidence(entries),
+      failureMessage: `Final \`${verifyCommand}\` failed (log: ${verifyEntry.relativeLogPath}):\n${verifyRes.stdout}\n${verifyRes.stderr}`,
+    };
+  }
+
+  if (hasScript(repoPath, "test:e2e")) {
+    const cleanedPids = await cleanupOrphanedRepoProcesses(repoPath);
+    if (cleanedPids.length > 0) {
+      console.log(
+        `Cleaned up ${cleanedPids.length} lingering worktree/preview process(es) before E2E: ${cleanedPids.join(", ")}`,
+      );
+    }
+    console.log("Running pnpm test:e2e on integration branch...");
+    const e2eRes = await execCmd("pnpm", ["test:e2e"], repoPath);
+    const e2eEntry = persistVerificationCommandOutput(repoPath, {
+      command: "pnpm test:e2e",
+      logFileName: `spec-${specNumber}-test-e2e.log`,
+      exitCode: e2eRes.exitCode,
+      stdout: e2eRes.stdout,
+      stderr: e2eRes.stderr,
+    });
+    entries.push(e2eEntry);
+    if (e2eRes.exitCode !== 0) {
+      return {
+        passed: false,
+        summary: formatVerificationEvidence(entries),
+        failureMessage: `Final pnpm test:e2e failed (log: ${e2eEntry.relativeLogPath}):\n${e2eRes.stdout}\n${e2eRes.stderr}`,
+      };
+    }
+  }
+
+  return {
+    passed: true,
+    summary: formatVerificationEvidence(entries),
+  };
+}
+
 async function detectCompletedTicketsOnBranch(
   repoPath: string,
   tickets: SpecContext["tickets"],
@@ -105,6 +181,8 @@ async function generateAndApplyPrBody(
   specComplete: boolean,
   verificationSummary: string,
   skillsDir: string,
+  verifyCommand: string,
+  allowWeb: boolean,
 ): Promise<void> {
   const scopeDescription = ctx.isStandalone
     ? `standalone issue #${ctx.specNumber}`
@@ -116,7 +194,7 @@ async function generateAndApplyPrBody(
   const result = await run({
     name: `spec-${ctx.specNumber}-pr-body`,
     cwd: repoPath,
-    agent: createAgent(verifierModel),
+    agent: createAgent(verifierModel, { allowWeb }),
     sandbox: createSandbox(skillsDir),
     hooks: createSandboxHooks(),
     branchStrategy: { type: "head" },
@@ -129,6 +207,7 @@ async function generateAndApplyPrBody(
       SPEC_BODY: ctx.specBody,
       VERIFICATION_SUMMARY: verificationSummary,
       SKILLS_DIR: skillsDir,
+      VERIFY_COMMAND: verifyCommand,
     },
     output: Output.string({
       tag: "pr-body",
@@ -163,8 +242,12 @@ async function prepareIntegrationBranch(
 }
 
 async function main(): Promise<void> {
+  const runStartedAt = Date.now();
   const config = parseCliArgs(process.argv.slice(2));
-  const ctx = await loadSpecGraph(config.repoPath, config.specNumber);
+  const ctx =
+    config.specFile !== null
+      ? loadSpecFile(config.specFile)
+      : await loadSpecGraph(config.repoPath, config.specNumber);
 
   console.log(
     `Spec #${ctx.specNumber}: ${ctx.specTitle}${ctx.isStandalone ? " (standalone issue)" : ""}`,
@@ -178,6 +261,9 @@ async function main(): Promise<void> {
   );
   console.log(
     `Base: ${config.baseBranch} | Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}${config.resumeTicket ? " | Resume-ticket mode" : " | Fresh-ticket mode"}${config.noPr ? " | No-PR mode" : ""}`,
+  );
+  console.log(
+    `Verify: ${config.verifyCommand} | Verifier web access: ${config.allowWeb ? "enabled" : "disabled"}`,
   );
   const skillsWarning = formatMissingSkillsWarning(config.skillsDir);
   if (skillsWarning !== null) {
@@ -239,234 +325,276 @@ async function main(): Promise<void> {
     return;
   }
 
-  await prepareIntegrationBranch(config.repoPath, config.integrationBranch, config.baseBranch);
-
-  const hostRepoMutex = new AsyncMutex();
-  const completedTickets = await detectCompletedTicketsOnBranch(
-    config.repoPath,
-    ctx.tickets,
-    "HEAD",
-    config.baseBranch,
-  );
-  let draftPrUrl: string | null = null;
-  const syncDraftPr = async (mergedTicketNumber?: number): Promise<void> => {
-    if (mergedTicketNumber !== undefined) {
-      completedTickets.add(mergedTicketNumber);
-    }
-    if (config.noPr) {
-      return;
-    }
-    const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
-    draftPrUrl ??= await ensureDraftPr(
-      config.repoPath,
-      ctx,
-      config.integrationBranch,
-      [...completedTickets],
-      allComplete,
-    );
+  const ticketSummaries = new Map<number, TicketRunSummary>();
+  for (const ticket of ctx.tickets) {
+    ticketSummaries.set(ticket.number, makeSkippedTicketSummary(ticket));
+  }
+  const finalIntegrationState: {
+    applicable: boolean;
+    rounds: number;
+    approved: boolean;
+    verificationPassed: boolean | null;
+  } = {
+    applicable: false,
+    rounds: 0,
+    approved: false,
+    verificationPassed: null,
+  };
+  let runStatus: RunStatus = "failed";
+  const recordTicketTelemetry = (summary: TicketRunSummary): void => {
+    ticketSummaries.set(summary.ticketNumber, summary);
   };
 
-  if (selectedTicket !== undefined) {
-    await runTicketPipeline(config, ctx, selectedTicket, hostRepoMutex, () =>
-      syncDraftPr(selectedTicket.number),
+  try {
+    await prepareIntegrationBranch(config.repoPath, config.integrationBranch, config.baseBranch);
+
+    const hostRepoMutex = new AsyncMutex();
+    const completedTickets = await detectCompletedTicketsOnBranch(
+      config.repoPath,
+      ctx.tickets,
+      "HEAD",
+      config.baseBranch,
     );
-    const verifyRes = await execCmd("pnpm", ["verify"], config.repoPath);
-    const { formatted: verificationSummary } = captureVerificationEvidence(config.repoPath, [
-      {
-        command: "pnpm verify",
-        logFileName: `spec-${ctx.specNumber}-ticket-${selectedTicket.number}-verify.log`,
-        exitCode: verifyRes.exitCode,
-        stdout: verifyRes.stdout,
-        stderr: verifyRes.stderr,
-      },
-    ]);
-    if (!config.noPr) {
-      await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
-      if (draftPrUrl !== null) {
-        const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
-        await generateAndApplyPrBody(
-          config.repoPath,
-          config.prModel,
-          config.integrationBranch,
-          ctx,
-          draftPrUrl,
-          [...completedTickets],
-          allComplete,
-          verificationSummary,
-          config.skillsDir,
-        );
+    let draftPrUrl: string | null = null;
+    const syncDraftPr = async (mergedTicketNumber?: number): Promise<void> => {
+      if (mergedTicketNumber !== undefined) {
+        completedTickets.add(mergedTicketNumber);
       }
-    }
-    console.log(
-      `\nSingle ticket #${selectedTicket.number} complete!${config.noPr ? " (no-PR mode)" : ` Draft PR: ${draftPrUrl ?? "(none)"}`}`,
-    );
-    return;
-  }
+      if (config.noPr) {
+        return;
+      }
+      const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+      draftPrUrl ??= await ensureDraftPr(
+        config.repoPath,
+        ctx,
+        config.integrationBranch,
+        [...completedTickets],
+        allComplete,
+      );
+    };
 
-  if (completedTickets.size > 0) {
-    const skipped = [...completedTickets].sort((a, b) => a - b).map((n) => `#${n}`).join(", ");
-    console.log(`\nResuming ${config.integrationBranch}: skipping already-completed ticket(s): ${skipped}`);
-  }
-
-  await runDagScheduler(
-    ctx.tickets,
-    config.concurrency,
-    (ticket) => runTicketPipeline(config, ctx, ticket, hostRepoMutex, () => syncDraftPr(ticket.number)),
-    completedTickets,
-  );
-
-  if (ctx.isStandalone) {
-    console.log(
-      `\nStandalone issue #${ctx.specNumber} complete! Skipping redundant final review.`,
-    );
-  } else {
-    console.log(
-      `\nAll ${ctx.tickets.length} tickets complete! Starting bounded final review (max ${DEFAULT_MAX_FINAL_REVIEW_ROUNDS} rounds; ${config.verifierModels.join(", ")})...`,
-    );
-  }
-
-  const finalization = await finalizeIntegrationBranch({
-    isStandalone: ctx.isStandalone,
-    noPr: config.noPr,
-    maxFinalReviewRounds: DEFAULT_MAX_FINAL_REVIEW_ROUNDS,
-    deps: {
-      runFinalReview: (round) => {
-        console.log(
-          `\n[spec #${ctx.specNumber}] Final review round ${round}/${DEFAULT_MAX_FINAL_REVIEW_ROUNDS} (${config.verifierModels.join(", ")})...`,
-        );
-        return runConsensusReview({
-          runPrefix: `spec-${ctx.specNumber}-final-review-r${round}`,
-          logPrefix: `[spec #${ctx.specNumber}]`,
-          reviewSubject: `final integration branch ${config.integrationBranch} for Spec #${ctx.specNumber} (${ctx.specTitle})`,
-          cwd: config.repoPath,
-          verifierModels: config.verifierModels,
-          promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
-          idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
-          skillsDir: config.skillsDir,
-          promptArgs: {
-            INTEGRATION_BRANCH: config.integrationBranch,
-            SPEC_NUMBER: String(ctx.specNumber),
-            SPEC_TITLE: ctx.specTitle,
-            SPEC_BODY: ctx.specBody,
-            SKILLS_DIR: config.skillsDir,
-          },
-        });
-      },
-      runFinalFix: async (round, issues) => {
-        await run({
-          name: `spec-${ctx.specNumber}-final-fix-r${round}`,
-          cwd: config.repoPath,
-          agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-          sandbox: createSandbox(config.skillsDir),
-          hooks: createSandboxHooks(),
-          branchStrategy: { type: "head" },
-          maxIterations: 3,
-          promptFile: path.join(PROMPTS_DIR, "final-fix-prompt.md"),
-          promptArgs: {
-            INTEGRATION_BRANCH: config.integrationBranch,
-            SPEC_NUMBER: String(ctx.specNumber),
-            SPEC_TITLE: ctx.specTitle,
-            ISSUES_BLOCK: issues.map((issue, idx) => `${idx + 1}. ${issue}`).join("\n"),
-          },
-        });
-      },
-      getWorkingTreeStatus: () => mustExec("git", ["status", "--porcelain"], config.repoPath),
-      runFinalVerification: async () => {
-        const entries: PersistedVerificationEvidence[] = [];
-        const runAndPersist = async (
-          command: string,
-          args: readonly string[],
-          logFileName: string,
-        ) => {
-          const res = await execCmd(command, args, config.repoPath);
-          const entry = persistVerificationCommandOutput(config.repoPath, {
-            command: `${command} ${args.join(" ")}`,
-            logFileName,
-            exitCode: res.exitCode,
-            stdout: res.stdout,
-            stderr: res.stderr,
-          });
-          entries.push(entry);
-          return { res, entry };
-        };
-
-        const verifyRun = await runAndPersist("pnpm", ["verify"], `spec-${ctx.specNumber}-verify.log`);
-        if (verifyRun.res.exitCode !== 0) {
-          return {
-            passed: false,
-            summary: formatVerificationEvidence(entries),
-            failureMessage: `Final pnpm verify failed (log: ${verifyRun.entry.relativeLogPath}):\n${verifyRun.res.stdout}\n${verifyRun.res.stderr}`,
-          };
-        }
-
-        if (hasScript(config.repoPath, "test:e2e")) {
-          const cleanedPids = await cleanupOrphanedRepoProcesses(config.repoPath);
-          if (cleanedPids.length > 0) {
-            console.log(
-              `Cleaned up ${cleanedPids.length} lingering worktree/preview process(es) before E2E: ${cleanedPids.join(", ")}`,
-            );
-          }
-          console.log("Running pnpm test:e2e on integration branch...");
-          const e2eRun = await runAndPersist(
-            "pnpm",
-            ["test:e2e"],
-            `spec-${ctx.specNumber}-test-e2e.log`,
-          );
-          if (e2eRun.res.exitCode !== 0) {
-            return {
-              passed: false,
-              summary: formatVerificationEvidence(entries),
-              failureMessage: `Final pnpm test:e2e failed (log: ${e2eRun.entry.relativeLogPath}):\n${e2eRun.res.stdout}\n${e2eRun.res.stderr}`,
-            };
-          }
-        }
-
-        return {
-          passed: true,
-          summary: formatVerificationEvidence(entries),
-        };
-      },
-      syncAndPushDraftPr: async () => {
-        await syncDraftPr();
+    if (selectedTicket !== undefined) {
+      await runTicketPipeline(
+        config,
+        ctx,
+        selectedTicket,
+        hostRepoMutex,
+        () => syncDraftPr(selectedTicket.number),
+        recordTicketTelemetry,
+      );
+      const verifyRes = await execShellCommand(config.verifyCommand, config.repoPath);
+      const verificationPassed = verifyRes.exitCode === 0;
+      finalIntegrationState.applicable = true;
+      finalIntegrationState.rounds = 0;
+      finalIntegrationState.approved = verificationPassed;
+      finalIntegrationState.verificationPassed = verificationPassed;
+      const { formatted: verificationSummary } = captureVerificationEvidence(config.repoPath, [
+        {
+          command: config.verifyCommand,
+          logFileName: `spec-${ctx.specNumber}-ticket-${selectedTicket.number}-verify.log`,
+          exitCode: verifyRes.exitCode,
+          stdout: verifyRes.stdout,
+          stderr: verifyRes.stderr,
+        },
+      ]);
+      if (!config.noPr) {
         await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
-        return draftPrUrl;
-      },
-      updatePrBodyWithEvidence: async (prUrl, verificationSummary) => {
-        const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
-        await generateAndApplyPrBody(
-          config.repoPath,
-          config.prModel,
-          config.integrationBranch,
+        if (draftPrUrl !== null) {
+          const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+          await generateAndApplyPrBody(
+            config.repoPath,
+            config.prModel,
+            config.integrationBranch,
+            ctx,
+            draftPrUrl,
+            [...completedTickets],
+            allComplete,
+            verificationSummary,
+            config.skillsDir,
+            config.verifyCommand,
+            config.allowWeb,
+          );
+        }
+      }
+      console.log(
+        `\nSingle ticket #${selectedTicket.number} complete!${config.noPr ? " (no-PR mode)" : ` Draft PR: ${draftPrUrl ?? "(none)"}`}`,
+      );
+      runStatus = "success";
+      return;
+    }
+
+    if (completedTickets.size > 0) {
+      const skipped = [...completedTickets]
+        .sort((a, b) => a - b)
+        .map((n) => `#${n}`)
+        .join(", ");
+      console.log(`\nResuming ${config.integrationBranch}: skipping already-completed ticket(s): ${skipped}`);
+    }
+
+    await runDagScheduler(
+      ctx.tickets,
+      config.concurrency,
+      (ticket) =>
+        runTicketPipeline(
+          config,
           ctx,
-          prUrl,
-          [...completedTickets],
-          allComplete,
-          verificationSummary,
-          config.skillsDir,
-        );
+          ticket,
+          hostRepoMutex,
+          () => syncDraftPr(ticket.number),
+          recordTicketTelemetry,
+        ),
+      completedTickets,
+    );
+
+    if (ctx.isStandalone) {
+      console.log(
+        `\nStandalone issue #${ctx.specNumber} complete! Skipping redundant final review.`,
+      );
+    } else {
+      console.log(
+        `\nAll ${ctx.tickets.length} tickets complete! Starting bounded final review (max ${DEFAULT_MAX_FINAL_REVIEW_ROUNDS} rounds; ${config.verifierModels.join(", ")})...`,
+      );
+    }
+
+    finalIntegrationState.applicable = true;
+    const finalization = await finalizeIntegrationBranch({
+      isStandalone: ctx.isStandalone,
+      noPr: config.noPr,
+      maxFinalReviewRounds: DEFAULT_MAX_FINAL_REVIEW_ROUNDS,
+      deps: {
+        runFinalReview: (round) => {
+          finalIntegrationState.rounds = round;
+          console.log(
+            `\n[spec #${ctx.specNumber}] Final review round ${round}/${DEFAULT_MAX_FINAL_REVIEW_ROUNDS} (${config.verifierModels.join(", ")})...`,
+          );
+          return runConsensusReview({
+            runPrefix: `spec-${ctx.specNumber}-final-review-r${round}`,
+            logPrefix: `[spec #${ctx.specNumber}]`,
+            reviewSubject: `final integration branch ${config.integrationBranch} for Spec #${ctx.specNumber} (${ctx.specTitle})`,
+            cwd: config.repoPath,
+            verifierModels: config.verifierModels,
+            promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
+            idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+            skillsDir: config.skillsDir,
+            allowWeb: config.allowWeb,
+            promptArgs: {
+              INTEGRATION_BRANCH: config.integrationBranch,
+              SPEC_NUMBER: String(ctx.specNumber),
+              SPEC_TITLE: ctx.specTitle,
+              SPEC_BODY: ctx.specBody,
+              SKILLS_DIR: config.skillsDir,
+              VERIFY_COMMAND: config.verifyCommand,
+            },
+          });
+        },
+        runFinalFix: async (round, issues) => {
+          await run({
+            name: `spec-${ctx.specNumber}-final-fix-r${round}`,
+            cwd: config.repoPath,
+            agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+            sandbox: createSandbox(config.skillsDir),
+            hooks: createSandboxHooks(),
+            branchStrategy: { type: "head" },
+            maxIterations: 3,
+            promptFile: path.join(PROMPTS_DIR, "final-fix-prompt.md"),
+            promptArgs: {
+              INTEGRATION_BRANCH: config.integrationBranch,
+              SPEC_NUMBER: String(ctx.specNumber),
+              SPEC_TITLE: ctx.specTitle,
+              ISSUES_BLOCK: issues.map((issue, idx) => `${idx + 1}. ${issue}`).join("\n"),
+              VERIFY_COMMAND: config.verifyCommand,
+            },
+          });
+        },
+        getWorkingTreeStatus: () => mustExec("git", ["status", "--porcelain"], config.repoPath),
+        runFinalVerification: async () => {
+          const outcome = await runHostFinalVerification(
+            config.repoPath,
+            ctx.specNumber,
+            config.verifyCommand,
+          );
+          finalIntegrationState.verificationPassed = outcome.passed;
+          return outcome;
+        },
+        syncAndPushDraftPr: async () => {
+          await syncDraftPr();
+          await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
+          return draftPrUrl;
+        },
+        updatePrBodyWithEvidence: async (prUrl, verificationSummary) => {
+          const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+          await generateAndApplyPrBody(
+            config.repoPath,
+            config.prModel,
+            config.integrationBranch,
+            ctx,
+            prUrl,
+            [...completedTickets],
+            allComplete,
+            verificationSummary,
+            config.skillsDir,
+            config.verifyCommand,
+            config.allowWeb,
+          );
+        },
+        markPrReady: (prUrl) => markPrReady(config.repoPath, ctx.repoSlug, prUrl),
       },
-      markPrReady: (prUrl) => markPrReady(config.repoPath, ctx.repoSlug, prUrl),
-    },
-  });
+    });
 
-  if (!finalization.approved) {
-    const issuesList = finalization.remainingIssues
-      .map((issue, idx) => `  ${idx + 1}. ${issue}`)
-      .join("\n");
-    const prNote =
-      finalization.prUrl !== null ? ` PR kept as Draft: ${finalization.prUrl}` : "";
-    console.error(
-      `\nSpec #${ctx.specNumber} final ConsensusReview did not approve after ${finalization.roundsRun} round(s).${prNote}\nRemaining unresolved issues:\n${issuesList}`,
-    );
-    throw new Error(
-      `Final ConsensusReview exhausted (${finalization.roundsRun} round(s)) with ${finalization.remainingIssues.length} unresolved issue(s).`,
-    );
-  }
+    finalIntegrationState.rounds = finalization.roundsRun;
+    finalIntegrationState.approved = finalization.approved;
 
-  if (!config.noPr && finalization.prUrl !== null) {
-    console.log(`\nSpec #${ctx.specNumber} complete! PR ready for review: ${finalization.prUrl}`);
-  } else {
-    console.log(`\nSpec #${ctx.specNumber} complete! (no-PR mode)`);
+    if (!finalization.approved) {
+      const issuesList = finalization.remainingIssues
+        .map((issue, idx) => `  ${idx + 1}. ${issue}`)
+        .join("\n");
+      const prNote =
+        finalization.prUrl !== null ? ` PR kept as Draft: ${finalization.prUrl}` : "";
+      console.error(
+        `\nSpec #${ctx.specNumber} final ConsensusReview did not approve after ${finalization.roundsRun} round(s).${prNote}\nRemaining unresolved issues:\n${issuesList}`,
+      );
+      throw new Error(
+        `Final ConsensusReview exhausted (${finalization.roundsRun} round(s)) with ${finalization.remainingIssues.length} unresolved issue(s).`,
+      );
+    }
+
+    if (!config.noPr && finalization.prUrl !== null) {
+      console.log(`\nSpec #${ctx.specNumber} complete! PR ready for review: ${finalization.prUrl}`);
+    } else {
+      console.log(`\nSpec #${ctx.specNumber} complete! (no-PR mode)`);
+    }
+    runStatus = "success";
+  } finally {
+    const finalIntegrationReview: FinalIntegrationReviewSummary | null =
+      finalIntegrationState.applicable
+        ? {
+            rounds: finalIntegrationState.rounds,
+            approved: finalIntegrationState.approved,
+            verificationPassed: finalIntegrationState.verificationPassed,
+          }
+        : null;
+    const summary = buildRunSummary({
+      spec: {
+        number: ctx.specNumber,
+        title: ctx.specTitle,
+        url: ctx.specUrl,
+        repoSlug: ctx.repoSlug,
+        isStandalone: ctx.isStandalone,
+      },
+      config: {
+        builderModel: config.builderModel,
+        verifierModels: config.verifierModels,
+        verifyCommand: config.verifyCommand,
+        allowWeb: config.allowWeb,
+        concurrency: config.concurrency,
+        maxRounds: config.maxRounds,
+      },
+      status: runStatus,
+      durationMs: Date.now() - runStartedAt,
+      tickets: [...ticketSummaries.values()],
+      finalIntegrationReview,
+    });
+    writeRunSummary(config.repoPath, summary);
   }
 }
 

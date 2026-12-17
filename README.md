@@ -1,6 +1,6 @@
 # sandcastle-runner
 
-Reusable TypeScript orchestrator built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that implements a GitHub Spec + sub-issue task graph in parallel using an iterative **Builder ↔ Verifier** loop in OpenCode inside macOS Seatbelt sandboxes.
+Reusable TypeScript orchestrator built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that implements a GitHub Spec or offline local Spec JSON + sub-issue task graph in parallel using an iterative **Builder ↔ Verifier** loop in OpenCode inside macOS Seatbelt sandboxes.
 
 > **Current limitation:** `sandcastle-runner` currently supports **OpenCode models only** (via the `opencode` CLI) and requires **macOS** (Seatbelt sandbox).
 
@@ -8,16 +8,16 @@ Reusable TypeScript orchestrator built on [`@ai-hero/sandcastle`](https://github
 
 ```mermaid
 flowchart TD
-    Start["Load GitHub Spec + Sub-issues DAG"] --> Prep["Prepare integration branch from baseBranch"]
+    Start["Load GitHub Spec DAG or local --spec-file JSON"] --> Prep["Prepare integration branch from baseBranch"]
     Prep --> Scheduler["DAG Scheduler (bounded concurrency)"]
 
     subgraph Ticket ["Per-Ticket Pipeline (isolated git worktree)"]
         WT["Create worktree (resume commits or --fresh)"] --> Build["Builder (shell-only default): R1 TDD + self-check, R2+ minimal-diff"]
-        Build --> Gate{"Deterministic Gates: clean git, commits ahead, pnpm verify"}
+        Build --> Gate{"Deterministic Gates: clean git, commits ahead, verifyCommand"}
         Gate -->|Fail| Build
-        Gate -->|Pass| V1["Verifiers Phase 1: independent parallel reviews (full tools + web)"]
+        Gate -->|Pass| V1["Verifiers Phase 1: independent parallel reviews (full tools; web access via allowWeb)"]
         V1 --> Unanimous1{"All approved?"}
-        Unanimous1 -->|Yes| Merge["Sync merge + conflict fix + pnpm verify"]
+        Unanimous1 -->|Yes| Merge["Sync merge + conflict fix + verifyCommand"]
         Unanimous1 -->|No| V2["Verifiers Phase 2: peer cross-critique / debate"]
         V2 --> Unanimous2{"All approved?"}
         Unanimous2 -->|Yes| Merge
@@ -28,14 +28,14 @@ flowchart TD
     end
 
     Scheduler --> WT
-    Merge --> Integration["Merge ticket into integration branch + pnpm verify + Draft PR"]
+    Merge --> Integration["Merge ticket into integration branch + verifyCommand + Draft PR"]
     Integration -->|More ready tickets| Scheduler
     Integration -->|All tickets complete| FinalReview["Final Full-Branch Consensus Review (max 2 rounds)"]
     FinalReview -->|Issues & rounds left| FinalFix["Final Builder Fix Pass + clean git check"]
     FinalFix --> FinalReview
-    FinalReview -->|Approved| FinalVerify["Host pnpm verify + optional pnpm test:e2e (persisted logs)"]
+    FinalReview -->|Approved| FinalVerify["Host verifyCommand + optional pnpm test:e2e (persisted logs)"]
     FinalVerify --> PR["Push branch · Generate PR body · Mark PR Ready"]
-    FinalReview -->|Max rounds exhausted| DraftVerify["Host pnpm verify + optional pnpm test:e2e (persisted logs)"]
+    FinalReview -->|Max rounds exhausted| DraftVerify["Host verifyCommand + optional pnpm test:e2e (persisted logs)"]
     DraftVerify --> DraftPR["Push branch · Update Draft PR (stays Draft) · Exit non-zero"]
 ```
 
@@ -51,15 +51,16 @@ Follow the setup instructions at https://github.com/jirigrill/sandcastle-runner/
 
 - **OS:** macOS (Seatbelt sandbox)
 - **Runtime:** Node.js 22+ & `pnpm`
-- **CLIs:** Authenticated `gh` CLI and `opencode` CLI (`opencode models` lists available models)
-- **Global agent skills:** `tdd`, `code-review`, and `pr` installed under `skillsDir` (default `~/.agents/skills`):
+- **CLIs:** Authenticated `opencode` CLI (`opencode models` lists available models). The `gh` CLI is only required for GitHub `--spec` runs; offline `--spec-file` runs make no `gh` calls and do not require a GitHub remote or credentials.
+- **Global agent skills:** `tdd`, `codebase-design`, `code-review`, and `pr` installed under `skillsDir` (default `~/.agents/skills`):
   ```bash
-  npx skills add mattpocock/skills --skill tdd --skill code-review --skill pr
+  npx skills add mattpocock/skills --skill tdd --skill codebase-design --skill code-review --skill pr
   ```
 - **Target repo:**
   - `.sandcastle/.gitignore` ignoring runtime artifacts (`logs/`, `worktrees/`, `.env`)
-  - A fast, zero-network `pnpm verify` script in `package.json`
+  - A fast, zero-network verification script or command (default `pnpm verify`, configurable via `verifyCommand` / `--verify-command <cmd>`)
   - *(Optional)* If using Playwright E2E, pre-cache browsers on host via `npx playwright install chromium`
+  - *(Optional)* Set `XDG_DATA_HOME` on the host to have the directory mounted read-write and forwarded into agent sandboxes for isolated OpenCode session/cost data (`opencode.db`)
 
 Install dependencies:
 ```bash
@@ -89,14 +90,36 @@ All user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.c
 | `verifierIdleTimeoutSeconds` | `--verifier-timeout <sec>` | `1200` | Idle timeout (seconds) for Verifier sessions |
 | `builderShellOnly` | `--builder-full-tools` | `true` | Restrict Builder to shell-only tool (`--builder-full-tools` grants full OpenCode tools) |
 | `resumeTicket` | `--fresh` | `true` | Preserve existing ticket commits ahead of integration branch (`--fresh` hard-resets) |
-| `noPr` | `--no-pr` | `false` | Skip pushing and creating/updating the GitHub PR |
+| `noPr` | `--no-pr` | `false` | Skip pushing and creating/updating the GitHub PR (always `true` for `--spec-file` runs) |
+| `verifyCommand` | `--verify-command <cmd>` | `"pnpm verify"` | Shell command executed via `sh -lc` for the deterministic gate, merge/integration-branch verification, and final host verification |
+| `allowWeb` | `--no-web` | `true` | Allow `websearch` and `webfetch` in Verifier sessions (`--no-web` denies both while leaving Builder permissions unchanged) |
 | `skillsDir` | `--skills-dir <path>` | `"~/.agents/skills"` | Host directory mounted read-only into sandboxes for agent skills |
 
 ## Usage
 
-Dry run (inspects GitHub task graph and active config without launching agents):
+Dry run (inspects GitHub or local task graph and active config without launching agents):
 ```bash
 pnpm run:spec -- --repo /path/to/repo --spec 15 --dry-run
+```
+
+Run completely offline from a local Spec JSON file (implies `noPr: true`, skips all `gh` calls, and defaults the integration branch to `integration/spec-<specNumber>`):
+```bash
+pnpm run:spec -- --repo /path/to/repo --spec-file /path/to/spec.json --dry-run
+```
+
+Offline Spec JSON shape (`tickets` may be empty/omitted for a standalone Spec):
+```json
+{
+  "specNumber": 42,
+  "specTitle": "Offline Spec",
+  "specBody": "Spec description",
+  "repoSlug": "local/offline",
+  "specUrl": "",
+  "tickets": [
+    { "number": 100, "title": "First ticket", "body": "Details" },
+    { "number": 101, "title": "Second ticket", "body": "Details", "blockedBy": [100] }
+  ]
+}
 ```
 
 Run a **single ticket** first (keeps the PR as Draft so you can inspect prompts, logs, and diff):
@@ -109,10 +132,24 @@ Run the **entire spec** in parallel across the dependency frontier:
 pnpm run:spec -- --repo /path/to/repo --spec 15
 ```
 
+Run against a repository that uses `npm test` instead of `pnpm verify`, with Verifier web access disabled:
+```bash
+pnpm run:spec -- --repo /path/to/repo --spec 15 --verify-command "npm test" --no-web
+```
+
 ### Additional CLI Flags
 - `--repo <path>` — path to target Git repository (default: current directory)
-- `--spec <number>` — parent GitHub spec issue number (required)
+- `--spec <number>` — parent GitHub spec issue number (exactly one of `--spec` or `--spec-file` is required)
+- `--spec-file <path>` — local JSON Spec + Ticket dependency graph; mutually exclusive with `--spec`, implies `--no-pr`, and skips all `gh` CLI calls
 - `--ticket <number>` — run only a single unblocked sub-issue and stop (optional)
 - `--config <path>` — explicit path to a `sandcastle.config.json` file
 - `--integration <branch>` — integration branch name (default: `integration/spec-<N>`)
+- `--verify-command <cmd>` — override `verifyCommand` (non-empty shell command executed via `sh -lc`)
+- `--no-web` — deny `websearch` and `webfetch` for Verifier sessions
 - `--dry-run` — print task graph and exit without running agents
+
+## Run Telemetry & Isolated OpenCode Data
+
+- Every non-dry-run Spec execution writes `.sandcastle/logs/run-summary.json` (formatted JSON), including on failure. It records Spec metadata, the active config snapshot (`builderModel`, `verifierModels`, `verifyCommand`, `allowWeb`, `concurrency`, `maxRounds`), overall status and duration, per-`Ticket` status/duration/rounds/`DeterministicGate` failures/`ConsensusReview` Phase 1/2/3 counts, and the final `IntegrationBranch` review rounds and verification outcome when applicable.
+- Per-command verification output logs are written under `.sandcastle/logs/` with bounded tails embedded in verification evidence and PR bodies.
+- When `XDG_DATA_HOME` is set on the host, the directory is created if needed, mounted read-write into the Seatbelt sandbox, and forwarded as `XDG_DATA_HOME` for isolated OpenCode session/cost accounting (`opencode.db`). When unset, no extra mount or env var is added.

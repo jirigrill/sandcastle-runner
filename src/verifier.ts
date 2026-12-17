@@ -13,6 +13,11 @@ export const ReviewSchema = z.object({
 
 export type ReviewResult = z.infer<typeof ReviewSchema>;
 
+export type ConsensusReviewEvent =
+  | "phase1-approved"
+  | "phase2-debate"
+  | "phase3-synthesis";
+
 export interface ConsensusReviewParams {
   readonly runPrefix: string;
   readonly logPrefix: string;
@@ -23,6 +28,8 @@ export interface ConsensusReviewParams {
   readonly promptArgs: Record<string, string>;
   readonly idleTimeoutSeconds?: number;
   readonly skillsDir?: string;
+  readonly allowWeb?: boolean;
+  readonly onEvent?: (event: ConsensusReviewEvent) => void;
 }
 
 function formatReviewBlock(model: string, review: ReviewResult): string {
@@ -50,12 +57,13 @@ async function runSingleReview(
   promptArgs: Record<string, string>,
   idleTimeoutSeconds: number = DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
   skillsDir?: string,
+  allowWeb?: boolean,
 ): Promise<ReviewResult> {
   const res = await run({
     name,
     cwd,
     branchStrategy: { type: "head" },
-    agent: createAgent(model),
+    agent: createAgent(model, { allowWeb }),
     sandbox: createSandbox(skillsDir),
     hooks: createSandboxHooks(),
     promptFile,
@@ -81,6 +89,8 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
     promptArgs,
     idleTimeoutSeconds = DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS,
     skillsDir,
+    allowWeb,
+    onEvent,
   } = params;
 
   if (verifierModels.length === 0) {
@@ -97,10 +107,14 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
       promptArgs,
       idleTimeoutSeconds,
       skillsDir,
+      allowWeb,
     );
     console.log(
       `${logPrefix} Verifier (${model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
     );
+    if (isApproved(verdict)) {
+      onEvent?.("phase1-approved");
+    }
     return verdict;
   }
 
@@ -115,6 +129,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
         promptArgs,
         idleTimeoutSeconds,
         skillsDir,
+        allowWeb,
       );
       console.log(
         `${logPrefix} Verifier ${idx + 1} (${model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
@@ -124,6 +139,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
   );
 
   if (initialResults.every((r) => isApproved(r.verdict))) {
+    onEvent?.("phase1-approved");
     return {
       approved: true,
       summary: initialResults.map((r) => `[${r.model}] ${r.verdict.summary}`).join(" | "),
@@ -132,6 +148,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
   }
 
   // Phase 2: Parallel peer discussion / cross-critique
+  onEvent?.("phase2-debate");
   console.log(`${logPrefix} Verifiers debating findings (${verifierModels.join(" <-> ")})...`);
   const debatedResults = await Promise.all(
     initialResults.map(async (self, idx) => {
@@ -153,6 +170,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
         },
         idleTimeoutSeconds,
         skillsDir,
+        allowWeb,
       );
       console.log(
         `${logPrefix} Debate ${idx + 1} (${self.model}): approved=${verdict.approved} (${verdict.issues.length} issues) — ${verdict.summary}`,
@@ -170,6 +188,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
   }
 
   // Phase 3: Synthesize a single deduplicated consensus verdict for the Builder
+  onEvent?.("phase3-synthesis");
   const synthesizerModel = verifierModels[0]!;
   console.log(`${logPrefix} Synthesizing consensus verdict (${synthesizerModel})...`);
   const consensus = await runSingleReview(
@@ -185,6 +204,7 @@ export async function runConsensusReview(params: ConsensusReviewParams): Promise
     },
     idleTimeoutSeconds,
     skillsDir,
+    allowWeb,
   );
   console.log(
     `${logPrefix} Consensus: approved=${consensus.approved} (${consensus.issues.length} issues) — ${consensus.summary}`,
