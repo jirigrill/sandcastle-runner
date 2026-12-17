@@ -13,5 +13,7 @@
   "builderShellOnly": true,
   "resumeTicket": true,
   "noPr": false,
+  "verifyCommand": "pnpm verify",
+  "allowWeb": true,
   "skillsDir": "~/.agents/skills"
 }

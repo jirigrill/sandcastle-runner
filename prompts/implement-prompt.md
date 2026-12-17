@@ -56,7 +56,7 @@ Before committing Round 1, run a quick pre-flight self-check on your diff:
 
 # FEEDBACK LOOPS
 
-Before committing, run `pnpm verify` (and `pnpm test:e2e` if this ticket introduces or updates Playwright E2E tests) and ensure it passes with zero errors and zero warnings.
+Before committing, run `{{VERIFY_COMMAND}}` (and `pnpm test:e2e` if this ticket introduces or updates Playwright E2E tests) and ensure it passes with zero errors and zero warnings.
 
 # COMMIT
 
@@ -67,7 +67,7 @@ Make clean git commit(s) on `{{SOURCE_BRANCH}}`. Your final commit message must:
 
 Leave the working tree completely clean (`git status` empty). Do not close the GitHub issue — the orchestrator handles merging and PR lifecycle.
 
-Once all acceptance criteria are implemented, `pnpm verify` passes, and all changes are committed, output `<promise>COMPLETE</promise>`.
+Once all acceptance criteria are implemented, `{{VERIFY_COMMAND}}` passes, and all changes are committed, output `<promise>COMPLETE</promise>`.
 
 # FINAL RULES
 
