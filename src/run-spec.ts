@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { parseCliArgs } from "./cli.js";
+import { DEFAULT_MAX_FINAL_REVIEW_ROUNDS, finalizeIntegrationBranch } from "./finalization.js";
 import {
   ensureDraftPr,
   formatClosesFooter,
@@ -22,6 +23,12 @@ import {
 import { runDagScheduler } from "./scheduler.js";
 import { AsyncMutex, cleanupOrphanedRepoProcesses, execCmd, mustExec } from "./shell.js";
 import { runTicketPipeline } from "./ticket-pipeline.js";
+import {
+  captureVerificationEvidence,
+  formatVerificationEvidence,
+  persistVerificationCommandOutput,
+  type PersistedVerificationEvidence,
+} from "./verification-evidence.js";
 import { runConsensusReview } from "./verifier.js";
 
 export const REQUIRED_SKILLS = ["tdd", "codebase-design", "code-review", "pr"] as const;
@@ -96,7 +103,7 @@ async function generateAndApplyPrBody(
   prUrl: string,
   completedTicketNumbers: readonly number[],
   specComplete: boolean,
-  verifyOutput: string,
+  verificationSummary: string,
   skillsDir: string,
 ): Promise<void> {
   const scopeDescription = ctx.isStandalone
@@ -120,7 +127,7 @@ async function generateAndApplyPrBody(
       SPEC_NUMBER: String(ctx.specNumber),
       SPEC_TITLE: ctx.specTitle,
       SPEC_BODY: ctx.specBody,
-      VERIFY_OUTPUT: verifyOutput.trim().slice(-4000),
+      VERIFICATION_SUMMARY: verificationSummary,
       SKILLS_DIR: skillsDir,
     },
     output: Output.string({
@@ -264,7 +271,15 @@ async function main(): Promise<void> {
       syncDraftPr(selectedTicket.number),
     );
     const verifyRes = await execCmd("pnpm", ["verify"], config.repoPath);
-    const verifyOut = `${verifyRes.stdout}\n${verifyRes.stderr}`;
+    const { formatted: verificationSummary } = captureVerificationEvidence(config.repoPath, [
+      {
+        command: "pnpm verify",
+        logFileName: `spec-${ctx.specNumber}-ticket-${selectedTicket.number}-verify.log`,
+        exitCode: verifyRes.exitCode,
+        stdout: verifyRes.stdout,
+        stderr: verifyRes.stderr,
+      },
+    ]);
     if (!config.noPr) {
       await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
       if (draftPrUrl !== null) {
@@ -277,7 +292,7 @@ async function main(): Promise<void> {
           draftPrUrl,
           [...completedTickets],
           allComplete,
-          verifyOut,
+          verificationSummary,
           config.skillsDir,
         );
       }
@@ -305,91 +320,151 @@ async function main(): Promise<void> {
       `\nStandalone issue #${ctx.specNumber} complete! Skipping redundant final review.`,
     );
   } else {
-    // Final full-branch review on integration branch
     console.log(
-      `\nAll ${ctx.tickets.length} tickets complete! Running final review (${config.verifierModels.join(", ")})...`,
+      `\nAll ${ctx.tickets.length} tickets complete! Starting bounded final review (max ${DEFAULT_MAX_FINAL_REVIEW_ROUNDS} rounds; ${config.verifierModels.join(", ")})...`,
     );
-    const finalVerdict = await runConsensusReview({
-      runPrefix: `spec-${ctx.specNumber}-final-review`,
-      logPrefix: `[spec #${ctx.specNumber}]`,
-      reviewSubject: `final integration branch ${config.integrationBranch} for Spec #${ctx.specNumber} (${ctx.specTitle})`,
-      cwd: config.repoPath,
-      verifierModels: config.verifierModels,
-      promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
-      idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
-      skillsDir: config.skillsDir,
-      promptArgs: {
-        INTEGRATION_BRANCH: config.integrationBranch,
-        SPEC_NUMBER: String(ctx.specNumber),
-        SPEC_TITLE: ctx.specTitle,
-        SPEC_BODY: ctx.specBody,
-        SKILLS_DIR: config.skillsDir,
+  }
+
+  const finalization = await finalizeIntegrationBranch({
+    isStandalone: ctx.isStandalone,
+    noPr: config.noPr,
+    maxFinalReviewRounds: DEFAULT_MAX_FINAL_REVIEW_ROUNDS,
+    deps: {
+      runFinalReview: (round) => {
+        console.log(
+          `\n[spec #${ctx.specNumber}] Final review round ${round}/${DEFAULT_MAX_FINAL_REVIEW_ROUNDS} (${config.verifierModels.join(", ")})...`,
+        );
+        return runConsensusReview({
+          runPrefix: `spec-${ctx.specNumber}-final-review-r${round}`,
+          logPrefix: `[spec #${ctx.specNumber}]`,
+          reviewSubject: `final integration branch ${config.integrationBranch} for Spec #${ctx.specNumber} (${ctx.specTitle})`,
+          cwd: config.repoPath,
+          verifierModels: config.verifierModels,
+          promptFile: path.join(PROMPTS_DIR, "final-review-prompt.md"),
+          idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+          skillsDir: config.skillsDir,
+          promptArgs: {
+            INTEGRATION_BRANCH: config.integrationBranch,
+            SPEC_NUMBER: String(ctx.specNumber),
+            SPEC_TITLE: ctx.specTitle,
+            SPEC_BODY: ctx.specBody,
+            SKILLS_DIR: config.skillsDir,
+          },
+        });
       },
-    });
+      runFinalFix: async (round, issues) => {
+        await run({
+          name: `spec-${ctx.specNumber}-final-fix-r${round}`,
+          cwd: config.repoPath,
+          agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+          sandbox: createSandbox(config.skillsDir),
+          hooks: createSandboxHooks(),
+          branchStrategy: { type: "head" },
+          maxIterations: 3,
+          promptFile: path.join(PROMPTS_DIR, "final-fix-prompt.md"),
+          promptArgs: {
+            INTEGRATION_BRANCH: config.integrationBranch,
+            SPEC_NUMBER: String(ctx.specNumber),
+            SPEC_TITLE: ctx.specTitle,
+            ISSUES_BLOCK: issues.map((issue, idx) => `${idx + 1}. ${issue}`).join("\n"),
+          },
+        });
+      },
+      getWorkingTreeStatus: () => mustExec("git", ["status", "--porcelain"], config.repoPath),
+      runFinalVerification: async () => {
+        const entries: PersistedVerificationEvidence[] = [];
+        const runAndPersist = async (
+          command: string,
+          args: readonly string[],
+          logFileName: string,
+        ) => {
+          const res = await execCmd(command, args, config.repoPath);
+          const entry = persistVerificationCommandOutput(config.repoPath, {
+            command: `${command} ${args.join(" ")}`,
+            logFileName,
+            exitCode: res.exitCode,
+            stdout: res.stdout,
+            stderr: res.stderr,
+          });
+          entries.push(entry);
+          return { res, entry };
+        };
 
-    if (!finalVerdict.approved && finalVerdict.issues.length > 0) {
-      console.log(
-        `Final review raised ${finalVerdict.issues.length} issue(s); running final Builder fix pass...`,
-      );
-      await run({
-        name: `spec-${ctx.specNumber}-final-fix`,
-        cwd: config.repoPath,
-        agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-        sandbox: createSandbox(config.skillsDir),
-        hooks: createSandboxHooks(),
-        branchStrategy: { type: "head" },
-        maxIterations: 3,
-        promptFile: path.join(PROMPTS_DIR, "final-fix-prompt.md"),
-        promptArgs: {
-          INTEGRATION_BRANCH: config.integrationBranch,
-          SPEC_NUMBER: String(ctx.specNumber),
-          SPEC_TITLE: ctx.specTitle,
-          ISSUES_BLOCK: finalVerdict.issues.map((i, idx) => `${idx + 1}. ${i}`).join("\n"),
-        },
-      });
-      const postFixStatus = await mustExec("git", ["status", "--porcelain"], config.repoPath);
-      if (postFixStatus.length > 0) {
-        throw new Error(`Final fix pass left uncommitted changes:\n${postFixStatus}`);
-      }
-    }
+        const verifyRun = await runAndPersist("pnpm", ["verify"], `spec-${ctx.specNumber}-verify.log`);
+        if (verifyRun.res.exitCode !== 0) {
+          return {
+            passed: false,
+            summary: formatVerificationEvidence(entries),
+            failureMessage: `Final pnpm verify failed (log: ${verifyRun.entry.relativeLogPath}):\n${verifyRun.res.stdout}\n${verifyRun.res.stderr}`,
+          };
+        }
+
+        if (hasScript(config.repoPath, "test:e2e")) {
+          const cleanedPids = await cleanupOrphanedRepoProcesses(config.repoPath);
+          if (cleanedPids.length > 0) {
+            console.log(
+              `Cleaned up ${cleanedPids.length} lingering worktree/preview process(es) before E2E: ${cleanedPids.join(", ")}`,
+            );
+          }
+          console.log("Running pnpm test:e2e on integration branch...");
+          const e2eRun = await runAndPersist(
+            "pnpm",
+            ["test:e2e"],
+            `spec-${ctx.specNumber}-test-e2e.log`,
+          );
+          if (e2eRun.res.exitCode !== 0) {
+            return {
+              passed: false,
+              summary: formatVerificationEvidence(entries),
+              failureMessage: `Final pnpm test:e2e failed (log: ${e2eRun.entry.relativeLogPath}):\n${e2eRun.res.stdout}\n${e2eRun.res.stderr}`,
+            };
+          }
+        }
+
+        return {
+          passed: true,
+          summary: formatVerificationEvidence(entries),
+        };
+      },
+      syncAndPushDraftPr: async () => {
+        await syncDraftPr();
+        await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
+        return draftPrUrl;
+      },
+      updatePrBodyWithEvidence: async (prUrl, verificationSummary) => {
+        const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
+        await generateAndApplyPrBody(
+          config.repoPath,
+          config.prModel,
+          config.integrationBranch,
+          ctx,
+          prUrl,
+          [...completedTickets],
+          allComplete,
+          verificationSummary,
+          config.skillsDir,
+        );
+      },
+      markPrReady: (prUrl) => markPrReady(config.repoPath, ctx.repoSlug, prUrl),
+    },
+  });
+
+  if (!finalization.approved) {
+    const issuesList = finalization.remainingIssues
+      .map((issue, idx) => `  ${idx + 1}. ${issue}`)
+      .join("\n");
+    const prNote =
+      finalization.prUrl !== null ? ` PR kept as Draft: ${finalization.prUrl}` : "";
+    console.error(
+      `\nSpec #${ctx.specNumber} final ConsensusReview did not approve after ${finalization.roundsRun} round(s).${prNote}\nRemaining unresolved issues:\n${issuesList}`,
+    );
+    throw new Error(
+      `Final ConsensusReview exhausted (${finalization.roundsRun} round(s)) with ${finalization.remainingIssues.length} unresolved issue(s).`,
+    );
   }
 
-  const finalVerify = await execCmd("pnpm", ["verify"], config.repoPath);
-  if (finalVerify.exitCode !== 0) {
-    throw new Error(`Final pnpm verify failed:\n${finalVerify.stdout}\n${finalVerify.stderr}`);
-  }
-  let verifyOut = `${finalVerify.stdout}\n${finalVerify.stderr}`;
-  if (hasScript(config.repoPath, "test:e2e")) {
-    const cleanedPids = await cleanupOrphanedRepoProcesses(config.repoPath);
-    if (cleanedPids.length > 0) {
-      console.log(
-        `Cleaned up ${cleanedPids.length} lingering worktree/preview process(es) before E2E: ${cleanedPids.join(", ")}`,
-      );
-    }
-    console.log("Running pnpm test:e2e on integration branch...");
-    const e2eOut = await mustExec("pnpm", ["test:e2e"], config.repoPath);
-    verifyOut = `${verifyOut}\n\n$ pnpm test:e2e\n${e2eOut}`;
-  }
-
-  if (!config.noPr) {
-    await syncDraftPr();
-    await mustExec("git", ["push", "origin", config.integrationBranch], config.repoPath);
-    if (draftPrUrl !== null) {
-      const allComplete = ctx.tickets.every((t) => completedTickets.has(t.number));
-      await generateAndApplyPrBody(
-        config.repoPath,
-        config.prModel,
-        config.integrationBranch,
-        ctx,
-        draftPrUrl,
-        [...completedTickets],
-        allComplete,
-        verifyOut,
-        config.skillsDir,
-      );
-      await markPrReady(config.repoPath, ctx.repoSlug, draftPrUrl);
-      console.log(`\nSpec #${ctx.specNumber} complete! PR ready for review: ${draftPrUrl}`);
-    }
+  if (!config.noPr && finalization.prUrl !== null) {
+    console.log(`\nSpec #${ctx.specNumber} complete! PR ready for review: ${finalization.prUrl}`);
   } else {
     console.log(`\nSpec #${ctx.specNumber} complete! (no-PR mode)`);
   }

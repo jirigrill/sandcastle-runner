@@ -21,7 +21,7 @@ flowchart TD
         Unanimous1 -->|No| V2["Verifiers Phase 2: peer cross-critique / debate"]
         V2 --> Unanimous2{"All approved?"}
         Unanimous2 -->|Yes| Merge
-        Unanimous2 -->|No| V3["Verifiers Phase 3: synthesize deduplicated consensus"]
+        Unanimous2 -->|No| V3["Verifiers Phase 3: verifierModels[0] synthesizes deduplicated consensus"]
         V3 --> Rounds{"Rounds left?"}
         Rounds -->|Yes| Build
         Rounds -->|No| Fail["Fail ticket"]
@@ -30,12 +30,13 @@ flowchart TD
     Scheduler --> WT
     Merge --> Integration["Merge ticket into integration branch + pnpm verify + Draft PR"]
     Integration -->|More ready tickets| Scheduler
-    Integration -->|All tickets complete| FinalReview["Final Full-Branch Consensus Review"]
-    FinalReview -->|Issues raised| FinalFix["Final Builder Fix Pass"]
-    FinalFix --> FinalVerify["Host pnpm verify"]
-    FinalReview -->|Approved| FinalVerify
-    FinalVerify --> E2E["Cleanup orphaned worktree/preview processes + host pnpm test:e2e"]
-    E2E --> PR["Push branch · Generate PR body · Mark PR Ready"]
+    Integration -->|All tickets complete| FinalReview["Final Full-Branch Consensus Review (max 2 rounds)"]
+    FinalReview -->|Issues & rounds left| FinalFix["Final Builder Fix Pass + clean git check"]
+    FinalFix --> FinalReview
+    FinalReview -->|Approved| FinalVerify["Host pnpm verify + optional pnpm test:e2e (persisted logs)"]
+    FinalVerify --> PR["Push branch · Generate PR body · Mark PR Ready"]
+    FinalReview -->|Max rounds exhausted| DraftVerify["Host pnpm verify + optional pnpm test:e2e (persisted logs)"]
+    DraftVerify --> DraftPR["Push branch · Update Draft PR (stays Draft) · Exit non-zero"]
 ```
 
 ## Quick Setup
@@ -80,7 +81,7 @@ All user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.c
 | --- | --- | --- | --- |
 | `baseBranch` | `--base-branch <branch>` | `"main"` | Base branch used to create/compare the integration branch |
 | `builderModel` | `--builder <ModelSpec>` | `"opencode-go/deepseek-v4.1-flash#high"` | OpenCode `ModelSpec` (`provider/model[#effort]`) for Builder; omit `#<effort>` for provider default |
-| `verifierModels` | `--verifiers <ModelSpec,ModelSpec>` | `["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#high"]` | 1+ OpenCode `ModelSpec` entries (`provider/model[#effort]`) for Verifiers (2+ enables peer debate & consensus); effort is tuned per model or omitted for provider default |
+| `verifierModels` | `--verifiers <ModelSpec,ModelSpec>` | `["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#high"]` | 1+ OpenCode `ModelSpec` entries (`provider/model[#effort]`) for Verifiers (2+ enables peer debate & consensus; `verifierModels[0]` synthesizes the Phase 3 consensus verdict); effort is tuned per model or omitted for provider default |
 | `prModel` | `--pr-model <ModelSpec>` | `"opencode-go/qwen3.8-flash#xhigh"` | OpenCode `ModelSpec` (`provider/model[#effort]`) used to generate the PR body via the `pr` skill |
 | `maxRounds` | `--max-rounds <n>` | `4` | Max Builder ↔ Verifier rounds per ticket |
 | `builderMaxIterations` | `--builder-iterations <n>` | `5` | Max Sandcastle iterations per Builder round |
