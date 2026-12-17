@@ -1,10 +1,16 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { parseCliArgs } from "../src/cli.js";
-import { expandHomePath } from "../src/config.js";
+import {
+  CONFIG_FILENAME,
+  DEFAULT_RUNNER_CONFIG,
+  RUNNER_ROOT,
+  expandHomePath,
+  type SandcastleConfigFile,
+} from "../src/config.js";
 import { REQUIRED_SKILLS, formatMissingSkillsWarning } from "../src/run-spec.js";
 
 const tempDirs: string[] = [];
@@ -43,37 +49,40 @@ afterEach(() => {
 });
 
 describe("config & CLI parsing", () => {
-  it("loads runner defaults with #high effort from sandcastle.config.json and built-in defaults", () => {
+  it("loads runner defaults from sandcastle.config.json and falls back to built-in defaults", () => {
     const repo = makeTempRepo();
     const cfg = parseCliArgs(["--repo", repo, "--spec", "15"]);
+    const runnerConfigPath = path.join(RUNNER_ROOT, CONFIG_FILENAME);
+    const runnerConfig = JSON.parse(readFileSync(runnerConfigPath, "utf8")) as SandcastleConfigFile;
+    const expected = {
+      ...DEFAULT_RUNNER_CONFIG,
+      ...runnerConfig,
+      skillsDir: runnerConfig.skillsDir
+        ? expandHomePath(runnerConfig.skillsDir)
+        : DEFAULT_RUNNER_CONFIG.skillsDir,
+    };
 
-    expect(cfg.baseBranch).toBe("main");
+    expect(cfg.baseBranch).toBe(expected.baseBranch);
     expect(cfg.integrationBranch).toBe("integration/spec-15");
-    expect(cfg.builderModel).toBe("opencode-go/deepseek-v4.1-flash#high");
-    expect(cfg.verifierModels).toEqual([
-      "opencode-go/hy4-flash#high",
-      "opencode-go/qwen3.8-flash#xhigh",
-    ]);
-    expect(cfg.prModel).toBe("opencode-go/qwen3.8-flash#xhigh");
-    expect(cfg.maxRounds).toBe(4);
-    expect(cfg.builderMaxIterations).toBe(5);
-    expect(cfg.concurrency).toBe(3);
-    expect(cfg.verifierIdleTimeoutSeconds).toBe(1200);
-    expect(cfg.builderShellOnly).toBe(true);
-    expect(cfg.resumeTicket).toBe(true);
-    expect(cfg.noPr).toBe(false);
-    expect(cfg.skillsDir).toBe(path.join(homedir(), ".agents/skills"));
-    expect(cfg.configPath?.endsWith("sandcastle.config.json")).toBe(true);
+    expect(cfg.builderModel).toBe(expected.builderModel);
+    expect(cfg.verifierModels).toEqual(expected.verifierModels);
+    expect(cfg.prModel).toBe(expected.prModel);
+    expect(cfg.maxRounds).toBe(expected.maxRounds);
+    expect(cfg.builderMaxIterations).toBe(expected.builderMaxIterations);
+    expect(cfg.concurrency).toBe(expected.concurrency);
+    expect(cfg.verifierIdleTimeoutSeconds).toBe(expected.verifierIdleTimeoutSeconds);
+    expect(cfg.builderShellOnly).toBe(expected.builderShellOnly);
+    expect(cfg.resumeTicket).toBe(expected.resumeTicket);
+    expect(cfg.noPr).toBe(expected.noPr);
+    expect(cfg.skillsDir).toBe(expected.skillsDir);
+    expect(cfg.configPath).toBe(runnerConfigPath);
 
     const emptyCfgPath = path.join(repo, "empty.json");
     writeFileSync(emptyCfgPath, "{}");
     const builtIn = parseCliArgs(["--repo", repo, "--spec", "15", "--config", emptyCfgPath]);
-    expect(builtIn.builderModel).toBe("opencode-go/deepseek-v4.1-flash#high");
-    expect(builtIn.verifierModels).toEqual([
-      "opencode-go/hy4-flash#high",
-      "opencode-go/qwen3.8-flash#xhigh",
-    ]);
-    expect(builtIn.prModel).toBe("opencode-go/qwen3.8-flash#xhigh");
+    expect(builtIn.builderModel).toBe(DEFAULT_RUNNER_CONFIG.builderModel);
+    expect(builtIn.verifierModels).toEqual(DEFAULT_RUNNER_CONFIG.verifierModels);
+    expect(builtIn.prModel).toBe(DEFAULT_RUNNER_CONFIG.prModel);
   });
 
   it("prefers target repo sandcastle.config.json and lets CLI flags override it", () => {
