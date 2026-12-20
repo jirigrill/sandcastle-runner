@@ -2,7 +2,7 @@ import { pathToFileURL } from "node:url";
 import { type CliConfig, parseCliArgs } from "./cli.js";
 import { type PipelineDeps, runPipeline } from "./pipeline.js";
 import { type RunSummary, writeRunSummary } from "./run-summary.js";
-import { type SpecContext, loadSpec } from "./spec.js";
+import { type SpecContext, loadSpec, selectTargetTickets } from "./spec.js";
 
 export interface RunSpecDeps {
   readonly loadSpecFn?: typeof loadSpec;
@@ -12,9 +12,7 @@ export interface RunSpecDeps {
 }
 
 function formatDryRunPlan(config: CliConfig, spec: SpecContext): string {
-  const tickets = config.ticketNumber !== undefined
-    ? spec.tickets.filter((t) => t.number === config.ticketNumber)
-    : spec.tickets;
+  const tickets = selectTargetTickets(spec, config.ticketNumber);
   const lines = [
     `[dry-run] Spec #${spec.specNumber}: ${spec.specTitle} (${spec.repoSlug})`,
     `[dry-run] Branch: ${config.integrationBranch} (base: ${config.baseBranch}, fresh: ${String(config.fresh)}, noPr: ${String(config.noPr)})`,

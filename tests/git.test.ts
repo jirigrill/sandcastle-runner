@@ -136,27 +136,23 @@ describe("detectCompletedTickets, getDiffStat, and pushBranch", () => {
     expect(stat).toContain("core.ts");
   });
 
-  it("pushes branch to a local bare remote with and without force-with-lease", async () => {
-    const { repo } = makeGitRepo();
-    const remote = makeTempDir("sandcastle-remote-");
-    git(remote, "init", "--bare", "-q");
-    git(repo, "remote", "add", "origin", remote);
-    await prepareBranch(repo, "integration/spec-30", "main", false);
-    addCommit(repo, { "a.txt": "v1\n" }, "feat: #31");
+  it("pushes branch via injected exec seam with and without force-with-lease", async () => {
+    const calls: Array<{ cmd: string; args: readonly string[]; cwd: string }> = [];
+    const okExec = async (cmd: string, args: readonly string[], cwd: string) => {
+      calls.push({ cmd, args, cwd });
+      return { stdout: "", stderr: "", exitCode: 0 };
+    };
 
-    await pushBranch(repo, "integration/spec-30", false);
-    expect(git(remote, "rev-parse", "refs/heads/integration/spec-30")).toBe(
-      git(repo, "rev-parse", "HEAD"),
-    );
+    await pushBranch("/tmp/repo", "integration/spec-30", false, okExec);
+    await pushBranch("/tmp/repo", "integration/spec-30", true, okExec);
 
-    // Amend and force-with-lease push
-    addCommit(repo, { "a.txt": "v2\n" }, "feat: #31 v2");
-    git(repo, "reset", "--soft", "HEAD~2");
-    git(repo, "commit", "-q", "-m", "feat: #31 squashed");
-    await pushBranch(repo, "integration/spec-30", true);
-    expect(git(remote, "rev-parse", "refs/heads/integration/spec-30")).toBe(
-      git(repo, "rev-parse", "HEAD"),
-    );
+    expect(calls).toEqual([
+      { cmd: "git", args: ["push", "-u", "origin", "integration/spec-30"], cwd: "/tmp/repo" },
+      { cmd: "git", args: ["push", "-u", "--force-with-lease", "origin", "integration/spec-30"], cwd: "/tmp/repo" },
+    ]);
+
+    const failExec = async () => ({ stdout: "", stderr: "rejected", exitCode: 1 });
+    await expect(pushBranch("/tmp/repo", "integration/spec-30", false, failExec)).rejects.toThrow(/rejected/);
   });
 });
 

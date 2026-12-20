@@ -69,25 +69,26 @@ export async function withTransientRetry<T>(
   throw new Error(`withTransientRetry exhausted for ${opts.label}`);
 }
 
+function serializeOpencodeConfig(permission: Record<string, string>, allowWeb: boolean): string {
+  return JSON.stringify(allowWeb ? { websearch: { provider: "random" }, permission } : { permission });
+}
+
 export function buildBuilderConfigContent(builderShellOnly: boolean, allowWeb: boolean): string {
   const web = allowWeb ? "allow" : "deny";
-  const permission = builderShellOnly
+  const permission: Record<string, string> = builderShellOnly
     ? { "*": "deny", shell: "allow", task: "deny", websearch: web, webfetch: web }
     : { task: "deny", websearch: web, webfetch: web };
-  return JSON.stringify(allowWeb ? { websearch: { provider: "random" }, permission } : { permission });
+  return serializeOpencodeConfig(permission, allowWeb);
 }
 
 export function buildVerifierConfigContent(allowWeb: boolean): string {
   const web = allowWeb ? "allow" : "deny";
-  const permission = { edit: "deny", task: "deny", websearch: web, webfetch: web };
-  return JSON.stringify(allowWeb ? { websearch: { provider: "random" }, permission } : { permission });
+  return serializeOpencodeConfig({ edit: "deny", task: "deny", websearch: web, webfetch: web }, allowWeb);
 }
 
 export function resolveXdgDataHomeMount(env: NodeJS.ProcessEnv = process.env): { readonly hostPath: string; readonly sandboxPath: string } | null {
   const raw = env.XDG_DATA_HOME?.trim();
-  if (!raw) return null;
-  mkdirSync(raw, { recursive: true });
-  return { hostPath: raw, sandboxPath: raw };
+  return raw ? { hostPath: raw, sandboxPath: raw } : null;
 }
 
 export function buildAgentEnv(
@@ -128,7 +129,10 @@ function createRunnerSandbox(skillsDir: string, authPath: string, seatbeltFn: ty
   if (existsSync(skillsDir)) mounts.push({ hostPath: skillsDir, sandboxPath: skillsDir, readonly: true });
   if (existsSync(PLAYWRIGHT_CACHE_DIR)) mounts.push({ hostPath: PLAYWRIGHT_CACHE_DIR, sandboxPath: PLAYWRIGHT_CACHE_DIR, readonly: true });
   const xdgMount = resolveXdgDataHomeMount(env);
-  if (xdgMount) mounts.push(xdgMount);
+  if (xdgMount) {
+    mkdirSync(xdgMount.hostPath, { recursive: true });
+    mounts.push(xdgMount);
+  }
   const uid = process.getuid?.();
   if (uid !== undefined) {
     const lockDir = `/private/tmp/pnpm-store-operation-locks-${uid}`;

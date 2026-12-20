@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -83,9 +85,16 @@ describe("XDG_DATA_HOME forwarding and mount resolution", () => {
     expect(blankXdg.XDG_DATA_HOME).toBeUndefined();
   });
 
-  it("returns null mount when XDG_DATA_HOME is unset or blank", () => {
+  it("returns null mount when XDG_DATA_HOME is unset or blank and stays pure when set", () => {
     expect(resolveXdgDataHomeMount({})).toBeNull();
     expect(resolveXdgDataHomeMount({ XDG_DATA_HOME: "" })).toBeNull();
+
+    const nonExistent = path.join(tmpdir(), `sc-pure-xdg-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+    expect(resolveXdgDataHomeMount({ XDG_DATA_HOME: nonExistent })).toEqual({
+      hostPath: nonExistent,
+      sandboxPath: nonExistent,
+    });
+    expect(existsSync(nonExistent)).toBe(false);
   });
 });
 

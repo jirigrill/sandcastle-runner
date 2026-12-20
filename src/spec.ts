@@ -151,6 +151,13 @@ export async function loadSpec(
   return specFile !== null ? loadSpecFile(specFile) : loadSpecFromGitHub(repoPath, specNumber, exec);
 }
 
+export function selectTargetTickets(spec: SpecContext, ticketNumber?: number): readonly TicketNode[] {
+  if (ticketNumber === undefined) return spec.tickets;
+  const filtered = spec.tickets.filter((t) => t.number === ticketNumber);
+  if (filtered.length === 0) throw new Error(`Ticket #${ticketNumber} not found in Spec #${spec.specNumber}`);
+  return filtered;
+}
+
 export function formatClosesFooter(specNumber: number, completedTicketNumbers: readonly number[], specComplete: boolean): string {
   const unique = [...new Set(completedTicketNumbers)].sort((a, b) => a - b);
   const tickets = specComplete ? unique.filter((n) => n !== specNumber) : unique;

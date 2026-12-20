@@ -117,9 +117,17 @@ export async function runDeterministicGate(
   return verify.exitCode === 0 ? null : formatBoundedGateFailure(verifyCommand, verify.stdout, verify.stderr, repoPath);
 }
 
-export async function pushBranch(repoPath: string, branch: string, forceWithLease = false): Promise<void> {
+export type ExecCmdFn = (cmd: string, args: readonly string[], cwd: string) => Promise<ExecResult>;
+
+export async function pushBranch(
+  repoPath: string,
+  branch: string,
+  forceWithLease = false,
+  exec: ExecCmdFn = execCmd,
+): Promise<void> {
   const args = forceWithLease ? ["push", "-u", "--force-with-lease", "origin", branch] : ["push", "-u", "origin", branch];
-  await mustExec("git", args, repoPath);
+  const res = await exec("git", args, repoPath);
+  if (res.exitCode !== 0) throw new Error(`Command failed (git ${args.join(" ")}):\n${res.stderr || res.stdout}`);
 }
 
 export async function getDiffStat(repoPath: string, baseSha: string): Promise<string> {

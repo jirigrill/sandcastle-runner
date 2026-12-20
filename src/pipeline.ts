@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 import type { CliConfig } from "./cli.js";
 import {
   type ExecResult, type PreparedBranch, detectCompletedTickets, execCmd, execShell,
@@ -8,7 +9,7 @@ import {
 import { loadPrompt } from "./prompts.js";
 import { type AgentRunner, type BuilderSession, createSandcastleRunner } from "./runner.js";
 import { type RunSummary, type TicketRunSummary, type VerifyPhaseSummary, buildRunSummary } from "./run-summary.js";
-import { type SpecContext, type TicketNode, formatClosesFooter } from "./spec.js";
+import { type SpecContext, type TicketNode, formatClosesFooter, selectTargetTickets } from "./spec.js";
 
 export interface PipelineDeps {
   readonly runner: AgentRunner;
@@ -25,11 +26,29 @@ export interface PipelineDeps {
   readonly log: (msg: string) => void;
 }
 
+interface PipelineContext {
+  readonly config: CliConfig;
+  readonly spec: SpecContext;
+  readonly branch: string;
+  readonly baseSha: string;
+  readonly deps: PipelineDeps;
+}
+
+const PackageJsonSchema = z.object({
+  scripts: z.object({ "test:e2e": z.string().optional() }).optional(),
+});
+
 function defaultHasE2eScript(repoPath: string): boolean {
   const pkgPath = path.join(repoPath, "package.json");
   if (!existsSync(pkgPath)) return false;
-  const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, unknown> };
-  return typeof parsed.scripts?.["test:e2e"] === "string" && parsed.scripts["test:e2e"].trim().length > 0;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(pkgPath, "utf8"));
+  } catch {
+    return false;
+  }
+  const parsed = PackageJsonSchema.safeParse(raw);
+  return parsed.success && (parsed.data.scripts?.["test:e2e"]?.trim().length ?? 0) > 0;
 }
 
 function defaultDeps(config: CliConfig): PipelineDeps {
@@ -47,8 +66,9 @@ function defaultDeps(config: CliConfig): PipelineDeps {
 }
 
 async function runGateWithRetries(
-  config: CliConfig, deps: PipelineDeps, branch: string, preSha: string, session: BuilderSession,
+  ctx: PipelineContext, preSha: string, session: BuilderSession,
 ): Promise<{ session: BuilderSession; retries: number; error: string | null }> {
+  const { config, branch, deps } = ctx;
   let cur = session;
   for (let retries = 0; ; retries++) {
     const err = await deps.runGate(config.repoPath, branch, preSha, config.verifyCommand);
@@ -60,9 +80,10 @@ async function runGateWithRetries(
 }
 
 async function runBuildPhase(
-  config: CliConfig, spec: SpecContext, targetTickets: readonly TicketNode[], branch: string,
-  completed: ReadonlySet<number>, deps: PipelineDeps, summaries: TicketRunSummary[],
+  ctx: PipelineContext, targetTickets: readonly TicketNode[],
+  completed: ReadonlySet<number>, summaries: TicketRunSummary[],
 ): Promise<BuilderSession | null> {
+  const { config, spec, branch, deps } = ctx;
   let session: BuilderSession | null = null;
   for (const ticket of targetTickets) {
     if (ticket.state === "CLOSED" || completed.has(ticket.number)) {
@@ -83,7 +104,7 @@ async function runBuildPhase(
     session = session === null
       ? await deps.runner.startBuilder(`build-${ticket.number}`, prompt)
       : await deps.runner.resumeBuilder(session, prompt);
-    const gate = await runGateWithRetries(config, deps, branch, preSha, session);
+    const gate = await runGateWithRetries(ctx, preSha, session);
     session = gate.session;
     if (gate.error !== null) {
       summaries.push({ ticketNumber: ticket.number, title: ticket.title, status: "failed", durationMs: Date.now() - t0, gateRetries: gate.retries });
@@ -95,11 +116,11 @@ async function runBuildPhase(
 }
 
 async function runVerifyPhase(
-  config: CliConfig, spec: SpecContext, branch: string, baseSha: string,
-  initialSession: BuilderSession | null, deps: PipelineDeps,
+  ctx: PipelineContext, targetTickets: readonly TicketNode[], initialSession: BuilderSession | null,
 ): Promise<{ verifyPhase: VerifyPhaseSummary; error: string | null }> {
+  const { config, spec, branch, baseSha, deps } = ctx;
   let session = initialSession;
-  const ticketsSummary = spec.tickets.map((t) => `### Ticket #${t.number}: ${t.title}\n${t.body}`).join("\n\n");
+  const ticketsSummary = targetTickets.map((t) => `### Ticket #${t.number}: ${t.title}\n${t.body}`).join("\n\n");
   for (let round = 1; round <= config.maxVerifyRounds; round++) {
     const [commits, diffStat] = await Promise.all([
       deps.getCommitsOnBranch(config.repoPath, baseSha), deps.getDiffStat(config.repoPath, baseSha),
@@ -128,7 +149,7 @@ async function runVerifyPhase(
     session = session === null
       ? await deps.runner.startBuilder(`fix-round-${round}`, fixPrompt)
       : await deps.runner.resumeBuilder(session, fixPrompt);
-    const gate = await runGateWithRetries(config, deps, branch, preFixSha, session);
+    const gate = await runGateWithRetries(ctx, preFixSha, session);
     session = gate.session;
     if (gate.error !== null) {
       return { verifyPhase: { rounds: round, approved: false, blockingIssuesRemaining: issues.length }, error: `Fix round ${round} exhausted gate retries: ${gate.error}` };
@@ -143,7 +164,8 @@ async function mustGh(deps: PipelineDeps, args: readonly string[], cwd: string):
   return res.stdout.trim();
 }
 
-async function ensurePrUrl(config: CliConfig, spec: SpecContext, branch: string, deps: PipelineDeps): Promise<string> {
+async function ensurePrUrl(ctx: PipelineContext): Promise<string> {
+  const { config, spec, branch, deps } = ctx;
   const viewRes = await deps.execCmd("gh", ["pr", "view", branch, "--json", "url", "--jq", ".url"], config.repoPath);
   const existing = viewRes.exitCode === 0 ? viewRes.stdout.trim() : "";
   if (existing) return existing;
@@ -154,10 +176,8 @@ async function ensurePrUrl(config: CliConfig, spec: SpecContext, branch: string,
   );
 }
 
-async function runFinalizePhase(
-  config: CliConfig, spec: SpecContext, branch: string, baseSha: string,
-  completedTicketNums: readonly number[], deps: PipelineDeps,
-): Promise<string | null> {
+async function runFinalizePhase(ctx: PipelineContext, completedTicketNums: readonly number[]): Promise<string | null> {
+  const { config, spec, branch, baseSha, deps } = ctx;
   const verifyRes = await deps.execShell(config.verifyCommand, config.repoPath);
   if (verifyRes.exitCode !== 0) throw new Error(`Final verification \`${config.verifyCommand}\` failed:\n${verifyRes.stderr || verifyRes.stdout}`);
   const summaryLines = [`- \`${config.verifyCommand}\`: PASS`];
@@ -169,9 +189,9 @@ async function runFinalizePhase(
   if (config.noPr || config.specFile !== null) return null;
 
   await deps.pushBranch(config.repoPath, branch, config.fresh);
-  const prUrl = await ensurePrUrl(config, spec, branch, deps);
+  const prUrl = await ensurePrUrl(ctx);
   const [commits, diffStat] = await Promise.all([deps.getCommitsOnBranch(config.repoPath, baseSha), deps.getDiffStat(config.repoPath, baseSha)]);
-  const specComplete = config.ticketNumber === undefined || spec.isStandalone;
+  const specComplete = config.ticketNumber === undefined || spec.isStandalone || spec.tickets.length <= 1;
   const body = await deps.runner.runPrBody("pr-body", loadPrompt("pr-body", {
     INTEGRATION_BRANCH: branch, BASE_BRANCH: config.baseBranch, SCOPE_DESCRIPTION: specComplete ? "all tickets" : `ticket #${config.ticketNumber}`,
     SPEC_NUMBER: String(spec.specNumber), SPEC_TITLE: spec.specTitle, SPEC_BODY: spec.specBody,
@@ -193,15 +213,19 @@ export async function runPipeline(config: CliConfig, spec: SpecContext, override
   let error: string | null = null;
 
   try {
-    const targetTickets = config.ticketNumber !== undefined ? spec.tickets.filter((t) => t.number === config.ticketNumber) : spec.tickets;
-    if (targetTickets.length === 0) throw new Error(`Ticket #${config.ticketNumber} not found in Spec #${spec.specNumber}`);
+    const targetTickets = selectTargetTickets(spec, config.ticketNumber);
     const { branch, baseSha } = await deps.prepareBranch(config.repoPath, config.integrationBranch, config.baseBranch, config.fresh);
+    const ctx: PipelineContext = { config, spec, branch, baseSha, deps };
     const completed = await deps.detectCompletedTickets(config.repoPath, baseSha, targetTickets.map((t) => t.number));
-    const session = await runBuildPhase(config, spec, targetTickets, branch, completed, deps, tickets);
-    const verify = await runVerifyPhase(config, spec, branch, baseSha, session, deps);
+    const session = await runBuildPhase(ctx, targetTickets, completed, tickets);
+    const verify = await runVerifyPhase(ctx, targetTickets, session);
     verifyPhase = verify.verifyPhase;
     if (verify.error !== null) throw new Error(verify.error);
-    prUrl = await runFinalizePhase(config, spec, branch, baseSha, tickets.filter((t) => t.status === "completed").map((t) => t.ticketNumber), deps);
+    const prTicketNums = [
+      ...targetTickets.filter((t) => completed.has(t.number) && t.state !== "CLOSED").map((t) => t.number),
+      ...tickets.filter((t) => t.status === "completed").map((t) => t.ticketNumber),
+    ];
+    prUrl = await runFinalizePhase(ctx, prTicketNums);
   } catch (err) {
     error = err instanceof Error ? err.message : String(err);
   }

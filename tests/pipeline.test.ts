@@ -253,8 +253,8 @@ describe("runPipeline", () => {
     expect(runner.runPrBody).not.toHaveBeenCalled();
   });
 
-  it("keeps PR Draft when --ticket filters a multi-ticket Spec and force-pushes on --fresh", async () => {
-    const { deps, ghCalls, events } = makeHarness();
+  it("keeps PR Draft when --ticket filters a multi-ticket Spec, scopes Verify prompt, and force-pushes on --fresh", async () => {
+    const { deps, ghCalls, events, runner } = makeHarness();
     const spec = makeSpec([makeTicket(31), makeTicket(32)]);
     const summary = await runPipeline(makeConfig({ ticketNumber: 31, fresh: true }), spec, deps);
 
@@ -262,6 +262,57 @@ describe("runPipeline", () => {
     expect(events).toContain("pushBranch:integration/spec-30:force=true");
     expect(ghCalls.some((a) => a[0] === "pr" && a[1] === "create")).toBe(true);
     expect(ghCalls.some((a) => a[0] === "pr" && a[1] === "ready")).toBe(false);
+    const verifyPrompt = vi.mocked(runner.runVerifier).mock.calls[0]?.[1] ?? "";
+    expect(verifyPrompt).toContain("Ticket #31");
+    expect(verifyPrompt).not.toContain("Ticket #32");
+  });
+
+  it("marks PR ready when --ticket targets the only ticket of a 1-ticket non-standalone Spec", async () => {
+    const { deps, ghCalls } = makeHarness();
+    const spec = makeSpec([makeTicket(31)], { isStandalone: false });
+    const summary = await runPipeline(makeConfig({ ticketNumber: 31 }), spec, deps);
+
+    expect(summary.status).toBe("success");
+    expect(ghCalls.some((a) => a[0] === "pr" && a[1] === "ready")).toBe(true);
+    const editCall = ghCalls.find((a) => a[0] === "pr" && a[1] === "edit");
+    const bodyArg = editCall?.[editCall.indexOf("--body") + 1] ?? "";
+    expect(bodyArg).toContain("Closes #30");
+    expect(bodyArg).toContain("Closes #31");
+  });
+
+  it("includes both already-committed and newly-completed tickets in Closes footer on resumed runs", async () => {
+    const { deps, ghCalls } = makeHarness({
+      detectCompletedTickets: vi.fn(async () => new Set([31])),
+    });
+    const spec = makeSpec([
+      makeTicket(31),
+      makeTicket(32, { state: "CLOSED" }),
+      makeTicket(33),
+    ]);
+    const summary = await runPipeline(makeConfig(), spec, deps);
+
+    expect(summary.status).toBe("success");
+    const editCall = ghCalls.find((a) => a[0] === "pr" && a[1] === "edit");
+    const bodyArg = editCall?.[editCall.indexOf("--body") + 1] ?? "";
+    expect(bodyArg).toContain("Closes #30");
+    expect(bodyArg).toContain("Closes #31");
+    expect(bodyArg).not.toContain("Closes #32");
+    expect(bodyArg).toContain("Closes #33");
+  });
+
+  it("handles malformed package.json gracefully in defaultHasE2eScript", async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "sc-bad-pkg-"));
+    try {
+      writeFileSync(path.join(tmp, "package.json"), "{not-valid-json", "utf8");
+      const { deps, events } = makeHarness();
+      const { hasE2eScript: _omit, ...depsWithoutE2e } = deps;
+      const summary = await runPipeline(makeConfig({ repoPath: tmp, noPr: true }), makeSpec([makeTicket(31)]), depsWithoutE2e);
+
+      expect(summary.status).toBe("success");
+      expect(events).not.toContain("execShell:pnpm test:e2e");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("fails ticket and run when maxGateRetries is exhausted", async () => {
