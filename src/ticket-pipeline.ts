@@ -24,6 +24,22 @@ import {
 export const MAX_GATE_FEEDBACK_CHARS = 8_000;
 export const DETERMINISTIC_GATE_LOG_FILENAME = "deterministic-gate-failure.log";
 
+export function boundGateFeedback(
+  feedback: string,
+  maxChars: number = MAX_GATE_FEEDBACK_CHARS,
+): string {
+  if (feedback.length <= maxChars) {
+    return feedback;
+  }
+  const marker = "\n...[gate feedback truncated]...\n";
+  if (maxChars <= marker.length) {
+    return feedback.slice(-maxChars);
+  }
+  const headBudget = Math.min(500, Math.floor((maxChars - marker.length) / 4));
+  const tailBudget = maxChars - marker.length - headBudget;
+  return `${feedback.slice(0, headBudget)}${marker}${feedback.slice(-tailBudget)}`;
+}
+
 export interface TicketPipelineDeps {
   readonly createWorktree?: typeof createWorktree;
   readonly createSandboxProvider?: typeof createSandbox;

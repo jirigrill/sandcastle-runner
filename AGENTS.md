@@ -2,7 +2,7 @@
 
 Reusable TypeScript orchestrator built on `@ai-hero/sandcastle` that executes GitHub Spec or offline local Spec JSON + sub-issue task graphs in parallel using an iterative Builder ↔ Verifier loop in OpenCode inside macOS Seatbelt sandboxes.
 
-In v2, the execution architecture spans `direct` (warm single session + `DeterministicGate` + `PostFlightGate`), `subagents` (warm `Orchestrator` + injected read-only cross-model `Verifier` subagents), and `worktrees` (isolated parallel ticket worktree DAG). The v2 `--mode <auto|direct|subagents|worktrees>` / `--strict` selection flags are planned roadmap work and not yet implemented; the CLI currently always executes `worktrees` mode. When implemented, `--mode auto` selects only between `direct` and `subagents`; `worktrees` is never auto-selected.
+In v2, the execution architecture spans `direct` (warm single session + `DeterministicGate` + `PostFlightGate`), `subagents` (warm `Orchestrator` + injected read-only cross-model `Verifier` subagents in Seatbelt `$HOME/.config/opencode/agents/`), and `worktrees` (isolated parallel ticket worktree DAG). Explicit `--mode direct`, `--mode subagents`, and `--mode worktrees` / `--strict` execute those modes; `--mode auto` adaptive routing (pre/post-flight triage) is still planned roadmap work and currently falls back to `worktrees`. When implemented, `--mode auto` selects only between `direct` and `subagents`; `worktrees` is never auto-selected.
 
 ## Verification
 
@@ -25,7 +25,7 @@ In v2, the execution architecture spans `direct` (warm single session + `Determi
 - [GLOSSARY.md](./GLOSSARY.md) — canonical domain vocabulary (`Spec`, `Ticket`, `Builder`, `Verifier`, `Worktree`, `IntegrationBranch`, `ConsensusReview`, `DeterministicGate`, `RunnerConfig`, `RunSummary`).
 - [CODING_STANDARDS.md](./CODING_STANDARDS.md) — TypeScript, linting, and property-based testing standards.
 - `sandcastle.config.json` & `src/config.ts` — user-adjustable runner configuration and schema (`verifyCommand`, `allowWeb`, `fastVerify`, etc.).
-- `src/` — orchestrator modules (`cli.ts`, `config.ts`, `spec-file.ts`, `github.ts`, `scheduler.ts`, `ticket-pipeline.ts`, `finalization.ts`, `verifier.ts`, `verification-evidence.ts`, `run-summary.ts`, `sandbox.ts`, `shell.ts`, `run-spec.ts`).
+- `src/` — orchestrator modules (`cli.ts`, `config.ts`, `spec-file.ts`, `github.ts`, `scheduler.ts`, `direct-runner.ts`, `subagents-runner.ts`, `subagent-definitions.ts`, `ticket-pipeline.ts`, `finalization.ts`, `verifier.ts`, `verification-evidence.ts`, `run-summary.ts`, `sandbox.ts`, `shell.ts`, `run-spec.ts`).
 - `prompts/` — Builder, Verifier, debate, consensus, merge, final-fix, final-review, and PR-body prompt templates (interpolate `{{VERIFY_COMMAND}}` rather than hardcoding `pnpm verify`; Verifier templates carry the 4-point anti-shortcut checklist).
 
 ## Agent skills

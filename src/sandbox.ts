@@ -16,15 +16,25 @@ export interface CreateAgentOptions {
   readonly shellOnly?: boolean;
   readonly allowWeb?: boolean;
   readonly disableSubagents?: boolean;
+  readonly orchestrator?: boolean;
   readonly playwrightCacheDir?: string;
 }
 
-function buildOpenCodeConfigContent(options?: CreateAgentOptions): string {
+export function buildPermissionMatrix(options?: CreateAgentOptions): Record<string, string> {
   const shellOnly = options?.shellOnly === true;
   const allowWeb = options?.allowWeb !== false;
   const disableSubagents = options?.disableSubagents === true;
+  const orchestrator = options?.orchestrator === true;
 
   const permission: Record<string, string> = {};
+  if (orchestrator) {
+    permission.edit = "deny";
+    permission.task = "allow";
+    permission.shell = "allow";
+    permission.websearch = allowWeb ? "allow" : "deny";
+    permission.webfetch = allowWeb ? "allow" : "deny";
+    return permission;
+  }
   if (shellOnly) {
     permission["*"] = "deny";
     permission.shell = "allow";
@@ -39,6 +49,12 @@ function buildOpenCodeConfigContent(options?: CreateAgentOptions): string {
   if (disableSubagents) {
     permission.task = "deny";
   }
+  return permission;
+}
+
+function buildOpenCodeConfigContent(options?: CreateAgentOptions): string {
+  const allowWeb = options?.allowWeb !== false;
+  const permission = buildPermissionMatrix(options);
 
   return allowWeb
     ? JSON.stringify({ websearch: { provider: "random" }, permission })
@@ -83,9 +99,9 @@ export function buildAgentEnv(options?: CreateAgentOptions): Record<string, stri
 }
 
 export function createAgent(model: string, options?: CreateAgentOptions) {
-  // Pass ModelSpec (provider/model[#effort]) verbatim to opencode's --model flag.
-  // Do not use Sandcastle's `variant` option: it emits --variant, which the installed
-  // `opencode run` CLI rejects (it expects provider/model#<effort> on --model).
+  // Pass ModelSpec (provider/model[#effort]) verbatim to opencode --model flag.
+  // Do not use the Sandcastle variant option: it emits --variant, which the installed
+  // opencode run CLI rejects (it expects provider/model#<effort> on --model).
   return opencode(model, {
     extraArgs: ["--auto", "--standalone", "--archived"],
     env: buildAgentEnv(options),
@@ -131,45 +147,90 @@ function ensureExportedAuthPath(): string | null {
   return exportedAuthPath;
 }
 
-export function createSandbox(skillsDir: string = SKILLS_DIR) {
-  const mounts: Array<{ hostPath: string; sandboxPath: string; readonly?: boolean }> = [];
+export interface SandboxMount {
+  readonly hostPath: string;
+  readonly sandboxPath: string;
+  readonly readonly?: boolean;
+}
+
+export interface SandboxMountsOptions {
+  readonly authExportPath?: string | null;
+  readonly opencodeAuthPath?: string | null;
+  readonly skillsDir?: string | null;
+  readonly playwrightCacheDir?: string | null;
+  readonly xdgDataHomeMount?: { readonly hostPath: string; readonly sandboxPath: string } | null;
+  readonly pnpmLockDir?: string | null;
+  readonly subagentsDir?: string | null;
+  readonly fileExists?: (filePath: string) => boolean;
+}
+
+export function buildSandboxMounts(options: SandboxMountsOptions = {}): SandboxMount[] {
+  const fileExists = options.fileExists ?? existsSync;
+  const mounts: SandboxMount[] = [];
+
+  if (options.authExportPath) {
+    mounts.push({
+      hostPath: options.authExportPath,
+      sandboxPath: options.authExportPath,
+      readonly: true,
+    });
+  } else if (options.opencodeAuthPath && fileExists(options.opencodeAuthPath)) {
+    mounts.push({
+      hostPath: options.opencodeAuthPath,
+      sandboxPath: options.opencodeAuthPath,
+      readonly: true,
+    });
+  }
+  if (options.skillsDir && fileExists(options.skillsDir)) {
+    mounts.push({ hostPath: options.skillsDir, sandboxPath: options.skillsDir, readonly: true });
+  }
+  if (options.playwrightCacheDir && fileExists(options.playwrightCacheDir)) {
+    mounts.push({
+      hostPath: options.playwrightCacheDir,
+      sandboxPath: options.playwrightCacheDir,
+      readonly: true,
+    });
+  }
+  if (options.xdgDataHomeMount) {
+    mounts.push(options.xdgDataHomeMount);
+  }
+  if (options.pnpmLockDir) {
+    mounts.push({ hostPath: options.pnpmLockDir, sandboxPath: options.pnpmLockDir });
+  }
+  if (options.subagentsDir) {
+    mounts.push({
+      hostPath: options.subagentsDir,
+      sandboxPath: options.subagentsDir,
+      readonly: true,
+    });
+  }
+  return mounts;
+}
+
+export interface SandboxOptions {
+  readonly subagentsDir?: string;
+}
+
+export function createSandbox(skillsDir: string = SKILLS_DIR, options?: SandboxOptions) {
   const authExportPath = ensureExportedAuthPath();
 
-  if (authExportPath !== null) {
-    mounts.push({
-      hostPath: authExportPath,
-      sandboxPath: authExportPath,
-      readonly: true,
-    });
-  } else if (existsSync(OPENCODE_AUTH_PATH)) {
-    mounts.push({
-      hostPath: OPENCODE_AUTH_PATH,
-      sandboxPath: OPENCODE_AUTH_PATH,
-      readonly: true,
-    });
-  }
-  if (existsSync(skillsDir)) {
-    mounts.push({ hostPath: skillsDir, sandboxPath: skillsDir, readonly: true });
-  }
-  if (existsSync(PLAYWRIGHT_CACHE_DIR)) {
-    mounts.push({
-      hostPath: PLAYWRIGHT_CACHE_DIR,
-      sandboxPath: PLAYWRIGHT_CACHE_DIR,
-      readonly: true,
-    });
-  }
-  const xdgDataHomeMount = resolveXdgDataHomeMount();
-  if (xdgDataHomeMount !== null) {
-    mounts.push(xdgDataHomeMount);
-  }
-
   // pnpm v12+ ignores TMPDIR and writes store locks to /private/tmp/pnpm-store-operation-locks-<uid>
+  let pnpmLockDir: string | null = null;
   const uid = process.getuid?.();
   if (uid !== undefined) {
-    const pnpmLockDir = `/private/tmp/pnpm-store-operation-locks-${uid}`;
+    pnpmLockDir = `/private/tmp/pnpm-store-operation-locks-${uid}`;
     mkdirSync(pnpmLockDir, { recursive: true });
-    mounts.push({ hostPath: pnpmLockDir, sandboxPath: pnpmLockDir });
   }
+
+  const mounts = buildSandboxMounts({
+    authExportPath,
+    opencodeAuthPath: OPENCODE_AUTH_PATH,
+    skillsDir,
+    playwrightCacheDir: PLAYWRIGHT_CACHE_DIR,
+    xdgDataHomeMount: resolveXdgDataHomeMount(),
+    pnpmLockDir,
+    subagentsDir: options?.subagentsDir ?? null,
+  });
 
   return seatbelt({
     mounts,
@@ -180,31 +241,70 @@ export function createSandbox(skillsDir: string = SKILLS_DIR) {
   });
 }
 
-export function createSandboxHooks() {
-  const authExportPath = ensureExportedAuthPath();
-  if (authExportPath !== null) {
-    const quotedExport = shellQuote(authExportPath);
-    return {
-      sandbox: {
-        onSandboxReady: [
-          {
-            command: `opencode auth import --standalone ${quotedExport}`,
-          },
-        ],
-      },
-    };
+export interface BuildSandboxHooksParams {
+  readonly authExportPath?: string | null;
+  readonly opencodeAuthPath?: string | null;
+  readonly authFileExists?: boolean;
+  readonly subagentsDir?: string | null;
+}
+
+export interface SandboxHooksConfig {
+  readonly sandbox: {
+    readonly onSandboxReady: readonly { readonly command: string }[];
+  };
+}
+
+export interface SandboxHooksOptions {
+  readonly subagentsDir?: string;
+  readonly authExportPath?: string | null;
+  readonly opencodeAuthExists?: boolean;
+}
+
+export function buildSubagentsCopyHookCommand(subagentsDir: string): string {
+  const quotedDir = shellQuote(subagentsDir);
+  return `mkdir -p "$HOME/.config/opencode/agents" && cp ${quotedDir}/*.md "$HOME/.config/opencode/agents/"`;
+}
+
+export function buildSandboxHooksConfig(
+  params: BuildSandboxHooksParams = {},
+): SandboxHooksConfig | undefined {
+  const commands: string[] = [];
+  if (params.authExportPath) {
+    commands.push(`opencode auth import --standalone ${shellQuote(params.authExportPath)}`);
+  } else if (params.authFileExists && params.opencodeAuthPath) {
+    commands.push(
+      `mkdir -p "$HOME/.local/share/opencode" && cp ${shellQuote(params.opencodeAuthPath)} "$HOME/.local/share/opencode/auth.json"`,
+    );
   }
-  if (!existsSync(OPENCODE_AUTH_PATH)) {
+  if (params.subagentsDir) {
+    commands.push(buildSubagentsCopyHookCommand(params.subagentsDir));
+  }
+  if (commands.length === 0) {
     return undefined;
   }
-  const quotedAuth = shellQuote(OPENCODE_AUTH_PATH);
   return {
     sandbox: {
-      onSandboxReady: [
-        {
-          command: `mkdir -p "$HOME/.local/share/opencode" && cp ${quotedAuth} "$HOME/.local/share/opencode/auth.json"`,
-        },
-      ],
+      onSandboxReady: commands.map((command) => ({ command })),
     },
   };
+}
+
+export function createSandboxHooks(options?: SandboxHooksOptions) {
+  const hasAuthOverride =
+    options !== undefined && ("authExportPath" in options || "opencodeAuthExists" in options);
+  const authExportPath = hasAuthOverride
+    ? (options.authExportPath ?? null)
+    : ensureExportedAuthPath();
+  if (authExportPath !== null) {
+    return buildSandboxHooksConfig({
+      authExportPath,
+      subagentsDir: options?.subagentsDir ?? null,
+    });
+  }
+  const authFileExists = options?.opencodeAuthExists ?? existsSync(OPENCODE_AUTH_PATH);
+  return buildSandboxHooksConfig({
+    opencodeAuthPath: OPENCODE_AUTH_PATH,
+    authFileExists,
+    subagentsDir: options?.subagentsDir ?? null,
+  });
 }

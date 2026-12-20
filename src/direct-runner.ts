@@ -12,28 +12,11 @@ import {
   type CreateAgentOptions,
 } from "./sandbox.js";
 import { execCmd, mustExec } from "./shell.js";
-import {
-  MAX_GATE_FEEDBACK_CHARS,
-  runDeterministicGates,
-} from "./ticket-pipeline.js";
+import { boundGateFeedback, runDeterministicGates } from "./ticket-pipeline.js";
 
 export const DIRECT_PROMPT_FILENAME = "direct-prompt.md";
 
-export function boundDirectGateFeedback(
-  feedback: string,
-  maxChars: number = MAX_GATE_FEEDBACK_CHARS,
-): string {
-  if (feedback.length <= maxChars) {
-    return feedback;
-  }
-  const marker = "\n...[gate feedback truncated]...\n";
-  if (maxChars <= marker.length) {
-    return feedback.slice(-maxChars);
-  }
-  const headBudget = Math.min(500, Math.floor((maxChars - marker.length) / 4));
-  const tailBudget = maxChars - marker.length - headBudget;
-  return `${feedback.slice(0, headBudget)}${marker}${feedback.slice(-tailBudget)}`;
-}
+export const boundDirectGateFeedback = boundGateFeedback;
 
 export interface PrepareIntegrationBranchResult {
   readonly baseSha: string;

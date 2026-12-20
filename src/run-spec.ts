@@ -10,6 +10,11 @@ import {
   runDirectTicket,
   type DirectFinalizeRequest,
 } from "./direct-runner.js";
+import {
+  createSubagentsRunnerDeps,
+  runSubagentsSpec,
+  type SubagentsFinalizeRequest,
+} from "./subagents-runner.js";
 import { withTransientRetry } from "./retry.js";
 import {
   DEFAULT_MAX_FINAL_REVIEW_ROUNDS,
@@ -363,6 +368,88 @@ export async function finalizeDirectTicket(params: {
   }
 }
 
+export async function finalizeSubagentsSpec(params: {
+  readonly request: SubagentsFinalizeRequest;
+  readonly config: CliConfig;
+  readonly finalIntegrationState: DirectFinalizationState;
+  readonly deps?: Partial<DirectFinalizationDeps>;
+}): Promise<void> {
+  const { request, config, finalIntegrationState } = params;
+  const deps = { ...defaultDirectFinalizationDeps, ...params.deps };
+  const ctx = request.spec;
+  const ticketNumbers = ctx.tickets.map((ticket) => ticket.number);
+  const allComplete = true;
+  finalIntegrationState.applicable = true;
+  finalIntegrationState.rounds = 0;
+
+  const finalization = await deps.finalizeIntegrationBranch({
+    isStandalone: true,
+    noPr: request.noPr,
+    deps: {
+      runFinalReview: () => {
+        throw new Error("Subagents mode skips finalIntegrationReview.");
+      },
+      runFinalFix: () => {
+        throw new Error("Subagents mode skips finalIntegrationReview.");
+      },
+      getWorkingTreeStatus: () =>
+        deps.mustExec("git", ["status", "--porcelain", "--", ":!.sandcastle"], request.repoPath),
+      runFinalVerification: async () => {
+        const outcome = await deps.runHostFinalVerification(
+          request.repoPath,
+          ctx.specNumber,
+          config.verifyCommand,
+        );
+        finalIntegrationState.verificationPassed = outcome.passed;
+        return outcome;
+      },
+      syncAndPushDraftPr: async () => {
+        if (!config.resumeTicket) {
+          await deps.mustExec(
+            "git",
+            ["push", "--force-with-lease", "origin", request.integrationBranch],
+            request.repoPath,
+          );
+        }
+        return deps.ensureDraftPr(
+          request.repoPath,
+          ctx,
+          request.integrationBranch,
+          ticketNumbers,
+          allComplete,
+        );
+      },
+      updatePrBodyWithEvidence: async (prUrl, verificationSummary) => {
+        await deps.generateAndApplyPrBody(
+          request.repoPath,
+          config.prModel,
+          request.integrationBranch,
+          ctx,
+          prUrl,
+          ticketNumbers,
+          allComplete,
+          verificationSummary,
+          config.skillsDir,
+          config.verifyCommand,
+          config.allowWeb,
+        );
+      },
+      markPrReady: (prUrl) =>
+        allComplete
+          ? deps.markPrReady(request.repoPath, ctx.repoSlug, prUrl)
+          : Promise.resolve(),
+    },
+  });
+  finalIntegrationState.approved = finalization.approved;
+  if (!config.noPr && finalization.prUrl !== null) {
+    console.log(`\nSpec #${ctx.specNumber} complete! Draft PR ready: ${finalization.prUrl}`);
+  } else {
+    console.log(
+      `\nSpec #${ctx.specNumber} complete!${config.noPr ? " (no-PR mode)" : ""}`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const runStartedAt = Date.now();
   const config = parseCliArgs(process.argv.slice(2));
@@ -444,7 +531,7 @@ async function main(): Promise<void> {
   }
 
   const directTicket =
-    config.mode === "direct"
+    executionMode === "direct"
       ? (selectedTicket ?? (ctx.tickets.length === 1 ? ctx.tickets[0] : undefined))
       : undefined;
 
@@ -474,7 +561,7 @@ async function main(): Promise<void> {
   };
 
   try {
-    if (config.mode === "direct") {
+    if (executionMode === "direct") {
       if (directTicket === undefined) {
         throw new Error(
           "--mode direct requires a single-ticket Spec or an explicit --ticket <number>.",
@@ -487,6 +574,19 @@ async function main(): Promise<void> {
         ticket,
         deps: createDirectRunnerDeps((request) =>
           finalizeDirectTicket({ request, config, finalIntegrationState }),
+        ),
+        onTelemetry: recordTicketTelemetry,
+      });
+      runStatus = "success";
+      return;
+    }
+
+    if (executionMode === "subagents") {
+      await runSubagentsSpec({
+        config,
+        ctx,
+        deps: createSubagentsRunnerDeps((request) =>
+          finalizeSubagentsSpec({ request, config, finalIntegrationState }),
         ),
         onTelemetry: recordTicketTelemetry,
       });

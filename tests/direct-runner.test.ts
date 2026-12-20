@@ -81,6 +81,7 @@ function makeConfig(repoPath: string, overrides: Partial<CliConfig> = {}): CliCo
     baseBranch: "main",
     integrationBranch: "integration/spec-20",
     builderModel: "opencode-go/deepseek-v4.1-flash#high",
+    orchestratorModel: "opencode-go/orchestrator#high",
     verifierModels: ["opencode-go/hy4-flash#high"],
     prModel: "opencode-go/qwen3.8-flash#xhigh",
     maxRounds: 3,

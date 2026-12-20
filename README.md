@@ -2,7 +2,7 @@
 
 Reusable TypeScript orchestrator built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that implements a GitHub Spec or offline local Spec JSON + sub-issue task graph in parallel using an iterative **Builder ↔ Verifier** loop in OpenCode inside macOS Seatbelt sandboxes.
 
-In v2, the execution architecture spans three modes: **`direct`** (one warm session + `DeterministicGate` + `PostFlightGate`), **`subagents`** (one warm `Orchestrator` delegating to read-only cross-model `Verifier` subagents), and **`worktrees`** (isolated per-ticket worktree DAG). The `auto` router selects only between `direct` and `subagents`; `worktrees` is never auto-selected. The `--mode <auto|direct|subagents|worktrees>` / `--strict` selection flags are planned v2 roadmap work and not yet implemented; the CLI currently executes the `worktrees` pipeline. See [`docs/adr/0001-adaptive-execution-modes.md`](./docs/adr/0001-adaptive-execution-modes.md) and [`GLOSSARY.md`](./GLOSSARY.md).
+In v2, the execution architecture spans three modes: **`direct`** (one warm session + `DeterministicGate` + `PostFlightGate`), **`subagents`** (one warm `Orchestrator` delegating to read-only cross-model `Verifier` subagents), and **`worktrees`** (isolated per-ticket worktree DAG). Explicit `--mode direct`, `--mode subagents`, and `--mode worktrees` / `--strict` execute those modes; the planned `auto` router selects only between `direct` and `subagents` (never `worktrees`) and currently falls back to `worktrees`. See [`docs/adr/0001-adaptive-execution-modes.md`](./docs/adr/0001-adaptive-execution-modes.md) and [`GLOSSARY.md`](./GLOSSARY.md).
 
 > **Current limitation:** `sandcastle-runner` currently supports **OpenCode models only** (via the `opencode` CLI) and requires **macOS** (Seatbelt sandbox).
 
@@ -12,7 +12,7 @@ In v2, the execution architecture spans three modes: **`direct`** (one warm sess
 | --- | --- | --- | --- |
 | `direct` | `auto` for standalone issues or 1-ticket Specs | One warm OpenCode session on `integrationBranch` (`builderShellOnly: true`, respecting `allowWeb`) | Host `DeterministicGate` (`verifyCommand`) -> warm `RunResult.resume()` fix loop -> 2-layer `PostFlightGate` (Layer 1 deterministic diff/sensitive-path/retry triggers; Layer 2 System 1 risk checklist with fail-closed escalation to System 2 Verifier) |
 | `subagents` | `auto` for multi-ticket Specs (or complex 1-ticket issues flagged by pre-flight triage) | One warm `Orchestrator` delegating to injected read-only `Verifier` subagents and shell-only `Builder` subagents | Orchestrator milestone commits + host `DeterministicGate` with warm `RunResult.resume()` fix loop |
-| `worktrees` | **Explicit opt-in only** in v2 (planned `--mode worktrees` / `--strict` flags; currently the only implemented pipeline) | Bounded-concurrency DAG scheduler with one isolated git worktree per ticket, parallel execution, and atomic `--no-ff` merge onto `integrationBranch` | Reusable `Sandbox` handle per ticket worktree (`wt.createSandbox()`), warm `RunResult.resume()` for Round 2+ fix rounds, `ConsensusReview` (optional single verifier with `--fast`), post-merge `IntegrationBranch` `verifyCommand`, and transient-error retries |
+| `worktrees` | **Explicit opt-in only** in v2 (`--mode worktrees` / `--strict`; default fallback until `auto` routing lands) | Bounded-concurrency DAG scheduler with one isolated git worktree per ticket, parallel execution, and atomic `--no-ff` merge onto `integrationBranch` | Reusable `Sandbox` handle per ticket worktree (`wt.createSandbox()`), warm `RunResult.resume()` for Round 2+ fix rounds, `ConsensusReview` (optional single verifier with `--fast`), post-merge `IntegrationBranch` `verifyCommand`, and transient-error retries |
 
 ### Worktrees Mode Pipeline (Explicit Opt-In)
 
@@ -93,6 +93,7 @@ All user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.c
 | --- | --- | --- | --- |
 | `baseBranch` | `--base-branch <branch>` | `"main"` | Base branch used to create/compare the integration branch |
 | `builderModel` | `--builder <ModelSpec>` | `"opencode-go/deepseek-v4.1-flash#high"` | OpenCode `ModelSpec` (`provider/model[#effort]`) for Builder; omit `#<effort>` for provider default |
+| `orchestratorModel` | `--orchestrator <ModelSpec>` | defaults to `builderModel` | OpenCode `ModelSpec` for the `subagents` mode Orchestrator session |
 | `verifierModels` | `--verifiers <ModelSpec,ModelSpec>` | `["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#high"]` | 1+ OpenCode `ModelSpec` entries (`provider/model[#effort]`) for Verifiers (2+ enables peer debate & consensus; `verifierModels[0]` synthesizes the Phase 3 consensus verdict); effort is tuned per model or omitted for provider default |
 | `prModel` | `--pr-model <ModelSpec>` | `"opencode-go/qwen3.8-flash#xhigh"` | OpenCode `ModelSpec` (`provider/model[#effort]`) used to generate the PR body via the `pr` skill |
 | `maxRounds` | `--max-rounds <n>` | `4` | Max Builder ↔ Verifier rounds per ticket |
@@ -103,7 +104,7 @@ All user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.c
 | `resumeTicket` | `--fresh` | `true` | Preserve existing ticket commits ahead of integration branch (`--fresh` hard-resets) |
 | `noPr` | `--no-pr` | `false` | Skip pushing and creating/updating the GitHub PR (always `true` for `--spec-file` runs) |
 | `verifyCommand` | `--verify-command <cmd>` | `"pnpm verify"` | Shell command executed via `sh -lc` for the deterministic gate, merge/integration-branch verification, and final host verification |
-| `allowWeb` | `--no-web` | `true` | Allow `websearch` and `webfetch` in Verifier sessions (`--no-web` denies both while leaving Builder permissions unchanged) |
+| `allowWeb` | `--no-web` | `true` | Allow `websearch` and `webfetch` for Builder, Orchestrator, and Verifier sessions/subagents (`--no-web` denies both) |
 | `fastVerify` | `--fast` | `false` | Use only `verifierModels[0]` on small/clean ticket diffs (<= 150 changed lines, <= 5 files, no deterministic-gate retry); large diffs and final integration review always use full multi-verifier consensus |
 | `skillsDir` | `--skills-dir <path>` | `"~/.agents/skills"` | Host directory mounted read-only into sandboxes for agent skills |
 
@@ -149,7 +150,7 @@ Run against a repository that uses `npm test` instead of `pnpm verify`, with Ver
 pnpm run:spec -- --repo /path/to/repo --spec 15 --verify-command "npm test" --no-web
 ```
 
-Run the current worktrees pipeline with a single fast verifier on small clean ticket diffs (large diffs still escalate to full consensus; the planned v2 `--mode worktrees` / `--strict` selection flags are not yet implemented):
+Run the worktrees pipeline with a single fast verifier on small clean ticket diffs (large diffs still escalate to full consensus):
 ```bash
 pnpm run:spec -- --repo /path/to/repo --spec 15 --fast
 ```
@@ -164,7 +165,8 @@ pnpm run:spec -- --repo /path/to/repo --spec 15 --fast
 - `--verify-command <cmd>` — override `verifyCommand` (non-empty shell command executed via `sh -lc`)
 - `--no-web` — deny `websearch` and `webfetch` for Verifier sessions
 - `--fast` — set `fastVerify: true` (single `verifierModels[0]` review on small/clean ticket diffs; full consensus on large diffs and final integration review)
-- `--mode <auto|direct|subagents|worktrees>` / `--strict` — planned v2 execution-mode selection flags (not yet implemented; the CLI currently always runs the `worktrees` pipeline)
+- `--mode <auto|direct|subagents|worktrees>` / `--strict` — execute `direct`, `subagents`, or `worktrees` explicitly (`--strict` is an alias for `--mode worktrees`; `auto` routing is still planned and currently falls back to `worktrees`)
+- `--orchestrator <ModelSpec>` — override `orchestratorModel` for `subagents` mode (defaults to the resolved `builderModel`)
 - `--dry-run` — print task graph and exit without running agents
 
 ## Run Telemetry & Isolated OpenCode Data
