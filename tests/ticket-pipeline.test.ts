@@ -1,9 +1,13 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildAgentEnv, createAgent, resolveXdgDataHomeMount } from "../src/sandbox.js";
-import { buildFeedbackBlock } from "../src/ticket-pipeline.js";
+import {
+  DETERMINISTIC_GATE_LOG_FILENAME,
+  buildFeedbackBlock,
+  formatGateCommandFailure,
+} from "../src/ticket-pipeline.js";
 import { DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS, ReviewSchema } from "../src/verifier.js";
 
 describe("pipeline & verifier contracts", () => {
@@ -14,6 +18,26 @@ describe("pipeline & verifier contracts", () => {
     const block = buildFeedbackBlock(2, "1. Fix teardown");
     expect(block).toContain("Fix Round Rules (Round 2 — Minimal Diff Mode)");
     expect(block).toContain("1. Fix teardown");
+  });
+
+  it("formatGateCommandFailure persists full log and truncates oversized gate output to prevent E2BIG", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "sandcastle-gate-log-"));
+    try {
+      const hugeStdout = "A".repeat(500) + "TAIL_MARKER_123";
+      const formatted = formatGateCommandFailure("pnpm verify", hugeStdout, "ERR_END", tempDir, 100);
+      expect(formatted).toContain("truncated to last 100 chars");
+      expect(formatted).toContain("TAIL_MARKER_123");
+      expect(formatted).toContain("ERR_END");
+      expect(formatted).toContain(`.sandcastle/logs/${DETERMINISTIC_GATE_LOG_FILENAME}`);
+
+      const persisted = readFileSync(
+        path.join(tempDir, ".sandcastle", "logs", DETERMINISTIC_GATE_LOG_FILENAME),
+        "utf8",
+      );
+      expect(persisted).toBe(`${hugeStdout}\nERR_END`);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 
   it("uses 1200s as default Verifier idle timeout and validates ReviewSchema", () => {

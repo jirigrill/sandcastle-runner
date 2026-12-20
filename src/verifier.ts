@@ -1,6 +1,7 @@
 import path from "node:path";
 import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
+import { withTransientRetry } from "./retry.js";
 import { PROMPTS_DIR, createAgent, createSandbox, createSandboxHooks } from "./sandbox.js";
 
 export const DEFAULT_VERIFIER_IDLE_TIMEOUT_SECONDS = 1200;
@@ -59,22 +60,26 @@ async function runSingleReview(
   skillsDir?: string,
   allowWeb?: boolean,
 ): Promise<ReviewResult> {
-  const res = await run({
-    name,
-    cwd,
-    branchStrategy: { type: "head" },
-    agent: createAgent(model, { allowWeb }),
-    sandbox: createSandbox(skillsDir),
-    hooks: createSandboxHooks(),
-    promptFile,
-    promptArgs,
-    idleTimeoutSeconds,
-    output: Output.object({
-      tag: "review",
-      schema: ReviewSchema,
-      maxRetries: 2,
-    }),
-  });
+  const res = await withTransientRetry(
+    () =>
+      run({
+        name,
+        cwd,
+        branchStrategy: { type: "head" },
+        agent: createAgent(model, { allowWeb }),
+        sandbox: createSandbox(skillsDir),
+        hooks: createSandboxHooks(),
+        promptFile,
+        promptArgs,
+        idleTimeoutSeconds,
+        output: Output.object({
+          tag: "review",
+          schema: ReviewSchema,
+          maxRetries: 2,
+        }),
+      }),
+    { label: `verifier ${name}` },
+  );
   return res.output;
 }
 

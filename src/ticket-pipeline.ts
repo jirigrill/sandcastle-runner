@@ -1,10 +1,11 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createWorktree } from "@ai-hero/sandcastle";
 import type { CliConfig } from "./cli.js";
 import { DEFAULT_VERIFY_COMMAND } from "./config.js";
 import type { SpecContext, TicketNode } from "./github.js";
 import type { TicketRunSummary } from "./run-summary.js";
+import { withTransientRetry } from "./retry.js";
 import {
   PROMPTS_DIR,
   createAgent,
@@ -12,7 +13,36 @@ import {
   createSandboxHooks,
 } from "./sandbox.js";
 import { type AsyncMutex, execCmd, execShellCommand, isAheadOf, mustExec } from "./shell.js";
+import { SANDCASTLE_LOGS_SUBDIR } from "./verification-evidence.js";
 import { type ReviewResult, runConsensusReview } from "./verifier.js";
+
+export const MAX_GATE_FEEDBACK_CHARS = 8_000;
+export const DETERMINISTIC_GATE_LOG_FILENAME = "deterministic-gate-failure.log";
+
+export function formatGateCommandFailure(
+  command: string,
+  stdout: string,
+  stderr: string,
+  worktreePath: string,
+  maxChars: number = MAX_GATE_FEEDBACK_CHARS,
+): string {
+  const combined = [stdout, stderr].filter((part) => part.length > 0).join("\n");
+  const logsDir = path.join(worktreePath, SANDCASTLE_LOGS_SUBDIR);
+  mkdirSync(logsDir, { recursive: true });
+  const relativeLogPath = path.join(SANDCASTLE_LOGS_SUBDIR, DETERMINISTIC_GATE_LOG_FILENAME);
+  writeFileSync(path.join(worktreePath, relativeLogPath), combined, "utf8");
+
+  if (combined.length <= maxChars) {
+    return `Deterministic gate \`${command}\` failed:\n\`\`\`\n${combined}\n\`\`\``;
+  }
+
+  const tail = combined.slice(-maxChars);
+  const displayPath = relativeLogPath.split(path.sep).join("/");
+  return (
+    `Deterministic gate \`${command}\` failed (output truncated to last ${maxChars} chars of ${combined.length}; full log at \`${displayPath}\`):\n` +
+    `\`\`\`\n${tail}\n\`\`\``
+  );
+}
 
 export function buildFeedbackBlock(round: number, feedback: string | null): string {
   if (round < 2 || feedback === null) {
@@ -66,13 +96,23 @@ export async function runDeterministicGates(
   if (changedFiles.includes("pnpm-lock.yaml")) {
     const installRes = await execCmd("pnpm", ["install", "--ignore-scripts"], worktreePath);
     if (installRes.exitCode !== 0) {
-      return `\`pnpm install --ignore-scripts\` failed:\n\`\`\`\n${installRes.stderr || installRes.stdout}\n\`\`\``;
+      return formatGateCommandFailure(
+        "pnpm install --ignore-scripts",
+        installRes.stdout,
+        installRes.stderr,
+        worktreePath,
+      );
     }
   }
 
   const verifyRes = await execShellCommand(verifyCommand, worktreePath);
   if (verifyRes.exitCode !== 0) {
-    return `Deterministic gate \`${verifyCommand}\` failed:\n\`\`\`\n${verifyRes.stdout}\n${verifyRes.stderr}\n\`\`\``;
+    return formatGateCommandFailure(
+      verifyCommand,
+      verifyRes.stdout,
+      verifyRes.stderr,
+      worktreePath,
+    );
   }
 
   return null;
@@ -148,27 +188,32 @@ export async function runTicketPipeline(
 
         const feedbackBlock = buildFeedbackBlock(round, feedback);
 
-        await wt.run({
-          name: `t${ticket.number}-build-r${round}`,
-          agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-          sandbox: createSandbox(config.skillsDir),
-          hooks: createSandboxHooks(),
-          maxIterations: config.builderMaxIterations,
-          promptFile: path.join(PROMPTS_DIR, "implement-prompt.md"),
-          promptArgs: {
-            TASK_ID: String(ticket.number),
-            ISSUE_TITLE: ticket.title,
-            SPEC_NUMBER: String(ctx.specNumber),
-            SPEC_TITLE: ctx.specTitle,
-            SPEC_URL: ctx.specUrl,
-            ISSUE_URL: ticket.url,
-            ISSUE_BODY: ticket.body,
-            SPEC_BODY: ctx.specBody,
-            FEEDBACK_BLOCK: feedbackBlock,
-            SKILLS_DIR: config.skillsDir,
-            VERIFY_COMMAND: config.verifyCommand,
-          },
-        });
+        await withTransientRetry(
+          () =>
+            wt.run({
+              name: `t${ticket.number}-build-r${round}`,
+              agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+              sandbox: createSandbox(config.skillsDir),
+              hooks: createSandboxHooks(),
+              maxIterations: config.builderMaxIterations,
+              idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+              promptFile: path.join(PROMPTS_DIR, "implement-prompt.md"),
+              promptArgs: {
+                TASK_ID: String(ticket.number),
+                ISSUE_TITLE: ticket.title,
+                SPEC_NUMBER: String(ctx.specNumber),
+                SPEC_TITLE: ctx.specTitle,
+                SPEC_URL: ctx.specUrl,
+                ISSUE_URL: ticket.url,
+                ISSUE_BODY: ticket.body,
+                SPEC_BODY: ctx.specBody,
+                FEEDBACK_BLOCK: feedbackBlock,
+                SKILLS_DIR: config.skillsDir,
+                VERIFY_COMMAND: config.verifyCommand,
+              },
+            }),
+          { label: `ticket #${ticket.number} builder r${round}` },
+        );
 
         const gateFailure = await runDeterministicGates(
           wt.worktreePath,
@@ -251,19 +296,23 @@ export async function runTicketPipeline(
 
         if (syncMerge.exitCode !== 0) {
           console.log(`[ticket #${ticket.number}] Resolving merge conflict...`);
-          await wt.run({
-            name: `t${ticket.number}-merge-fix`,
-            agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-            sandbox: createSandbox(config.skillsDir),
-            hooks: createSandboxHooks(),
-            maxIterations: 3,
-            promptFile: path.join(PROMPTS_DIR, "merge-prompt.md"),
-            promptArgs: {
-              INTEGRATION_BRANCH: config.integrationBranch,
-              SOURCE_BRANCH: branch,
-              VERIFY_COMMAND: config.verifyCommand,
-            },
-          });
+          await withTransientRetry(
+            () =>
+              wt.run({
+                name: `t${ticket.number}-merge-fix`,
+                agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+                sandbox: createSandbox(config.skillsDir),
+                hooks: createSandboxHooks(),
+                maxIterations: 3,
+                idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+                promptFile: path.join(PROMPTS_DIR, "merge-prompt.md"),
+                promptArgs: {
+                  INTEGRATION_BRANCH: config.integrationBranch,
+                  VERIFY_COMMAND: config.verifyCommand,
+                },
+              }),
+            { label: `ticket #${ticket.number} merge-fix` },
+          );
           const postConflict = await execShellCommand(config.verifyCommand, wt.worktreePath);
           if (postConflict.exitCode !== 0) {
             throw new Error(

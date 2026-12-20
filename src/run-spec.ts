@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { parseCliArgs } from "./cli.js";
+import { withTransientRetry } from "./retry.js";
 import {
   DEFAULT_MAX_FINAL_REVIEW_ROUNDS,
   finalizeIntegrationBranch,
@@ -191,29 +192,33 @@ async function generateAndApplyPrBody(
       : `ticket(s) ${completedTicketNumbers.map((n) => `#${n}`).join(", ")}`;
 
   console.log(`Generating PR body via pr skill (${verifierModel})...`);
-  const result = await run({
-    name: `spec-${ctx.specNumber}-pr-body`,
-    cwd: repoPath,
-    agent: createAgent(verifierModel, { allowWeb }),
-    sandbox: createSandbox(skillsDir),
-    hooks: createSandboxHooks(),
-    branchStrategy: { type: "head" },
-    promptFile: path.join(PROMPTS_DIR, "pr-body-prompt.md"),
-    promptArgs: {
-      INTEGRATION_BRANCH: integrationBranch,
-      SCOPE_DESCRIPTION: scopeDescription,
-      SPEC_NUMBER: String(ctx.specNumber),
-      SPEC_TITLE: ctx.specTitle,
-      SPEC_BODY: ctx.specBody,
-      VERIFICATION_SUMMARY: verificationSummary,
-      SKILLS_DIR: skillsDir,
-      VERIFY_COMMAND: verifyCommand,
-    },
-    output: Output.string({
-      tag: "pr-body",
-      maxRetries: 2,
-    }),
-  });
+  const result = await withTransientRetry(
+    () =>
+      run({
+        name: `spec-${ctx.specNumber}-pr-body`,
+        cwd: repoPath,
+        agent: createAgent(verifierModel, { allowWeb }),
+        sandbox: createSandbox(skillsDir),
+        hooks: createSandboxHooks(),
+        branchStrategy: { type: "head" },
+        promptFile: path.join(PROMPTS_DIR, "pr-body-prompt.md"),
+        promptArgs: {
+          INTEGRATION_BRANCH: integrationBranch,
+          SCOPE_DESCRIPTION: scopeDescription,
+          SPEC_NUMBER: String(ctx.specNumber),
+          SPEC_TITLE: ctx.specTitle,
+          SPEC_BODY: ctx.specBody,
+          VERIFICATION_SUMMARY: verificationSummary,
+          SKILLS_DIR: skillsDir,
+          VERIFY_COMMAND: verifyCommand,
+        },
+        output: Output.string({
+          tag: "pr-body",
+          maxRetries: 2,
+        }),
+      }),
+    { label: `spec #${ctx.specNumber} pr-body` },
+  );
 
   const closes = formatClosesFooter(ctx.specNumber, completedTicketNumbers, specComplete);
   const finalBody =
@@ -488,23 +493,28 @@ async function main(): Promise<void> {
           });
         },
         runFinalFix: async (round, issues) => {
-          await run({
-            name: `spec-${ctx.specNumber}-final-fix-r${round}`,
-            cwd: config.repoPath,
-            agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
-            sandbox: createSandbox(config.skillsDir),
-            hooks: createSandboxHooks(),
-            branchStrategy: { type: "head" },
-            maxIterations: 3,
-            promptFile: path.join(PROMPTS_DIR, "final-fix-prompt.md"),
-            promptArgs: {
-              INTEGRATION_BRANCH: config.integrationBranch,
-              SPEC_NUMBER: String(ctx.specNumber),
-              SPEC_TITLE: ctx.specTitle,
-              ISSUES_BLOCK: issues.map((issue, idx) => `${idx + 1}. ${issue}`).join("\n"),
-              VERIFY_COMMAND: config.verifyCommand,
-            },
-          });
+          await withTransientRetry(
+            () =>
+              run({
+                name: `spec-${ctx.specNumber}-final-fix-r${round}`,
+                cwd: config.repoPath,
+                agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+                sandbox: createSandbox(config.skillsDir),
+                hooks: createSandboxHooks(),
+                branchStrategy: { type: "head" },
+                maxIterations: 3,
+                idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+                promptFile: path.join(PROMPTS_DIR, "final-fix-prompt.md"),
+                promptArgs: {
+                  INTEGRATION_BRANCH: config.integrationBranch,
+                  SPEC_NUMBER: String(ctx.specNumber),
+                  SPEC_TITLE: ctx.specTitle,
+                  ISSUES_BLOCK: issues.map((issue, idx) => `${idx + 1}. ${issue}`).join("\n"),
+                  VERIFY_COMMAND: config.verifyCommand,
+                },
+              }),
+            { label: `spec #${ctx.specNumber} final-fix r${round}` },
+          );
         },
         getWorkingTreeStatus: () => mustExec("git", ["status", "--porcelain"], config.repoPath),
         runFinalVerification: async () => {
