@@ -10,6 +10,11 @@ import {
   runDirectTicket,
   type DirectFinalizeRequest,
 } from "./direct-runner.js";
+import {
+  createSubagentsRunnerDeps,
+  runSubagentsSpec,
+  type SubagentsFinalizeRequest,
+} from "./subagents-runner.js";
 import { withTransientRetry } from "./retry.js";
 import {
   DEFAULT_MAX_FINAL_REVIEW_ROUNDS,
@@ -277,27 +282,38 @@ const defaultDirectFinalizationDeps: DirectFinalizationDeps = {
   mustExec,
 };
 
-export async function finalizeDirectTicket(params: {
-  readonly request: DirectFinalizeRequest;
+interface WarmSessionFinalizeRequest {
+  readonly repoPath: string;
+  readonly integrationBranch: string;
+  readonly spec: SpecContext;
+  readonly noPr: boolean;
+}
+
+async function finalizeWarmSessionPr(params: {
+  readonly request: WarmSessionFinalizeRequest;
   readonly config: CliConfig;
   readonly finalIntegrationState: DirectFinalizationState;
+  readonly ticketNumbers: readonly number[];
+  readonly allComplete: boolean;
+  readonly skipMessage: string;
   readonly deps?: Partial<DirectFinalizationDeps>;
-}): Promise<void> {
-  const { request, config, finalIntegrationState } = params;
+}): Promise<Awaited<ReturnType<typeof finalizeIntegrationBranch>>> {
+  const { request, config, finalIntegrationState, ticketNumbers, allComplete, skipMessage } =
+    params;
   const deps = { ...defaultDirectFinalizationDeps, ...params.deps };
-  const { ticket, spec: ctx } = request;
-  const allComplete = ctx.isStandalone || ctx.tickets.length === 1;
+  const ctx = request.spec;
   finalIntegrationState.applicable = true;
   finalIntegrationState.rounds = 0;
+
   const finalization = await deps.finalizeIntegrationBranch({
     isStandalone: true,
     noPr: request.noPr,
     deps: {
       runFinalReview: () => {
-        throw new Error("Direct mode skips finalIntegrationReview.");
+        throw new Error(skipMessage);
       },
       runFinalFix: () => {
-        throw new Error("Direct mode skips finalIntegrationReview.");
+        throw new Error(skipMessage);
       },
       getWorkingTreeStatus: () =>
         deps.mustExec("git", ["status", "--porcelain", "--", ":!.sandcastle"], request.repoPath),
@@ -322,7 +338,7 @@ export async function finalizeDirectTicket(params: {
           request.repoPath,
           ctx,
           request.integrationBranch,
-          [ticket.number],
+          ticketNumbers,
           allComplete,
         );
       },
@@ -333,7 +349,7 @@ export async function finalizeDirectTicket(params: {
           request.integrationBranch,
           ctx,
           prUrl,
-          [ticket.number],
+          ticketNumbers,
           allComplete,
           verificationSummary,
           config.skillsDir,
@@ -348,6 +364,27 @@ export async function finalizeDirectTicket(params: {
     },
   });
   finalIntegrationState.approved = finalization.approved;
+  return finalization;
+}
+
+export async function finalizeDirectTicket(params: {
+  readonly request: DirectFinalizeRequest;
+  readonly config: CliConfig;
+  readonly finalIntegrationState: DirectFinalizationState;
+  readonly deps?: Partial<DirectFinalizationDeps>;
+}): Promise<void> {
+  const { request, config, finalIntegrationState } = params;
+  const { ticket, spec: ctx } = request;
+  const allComplete = ctx.isStandalone || ctx.tickets.length === 1;
+  const finalization = await finalizeWarmSessionPr({
+    request,
+    config,
+    finalIntegrationState,
+    ticketNumbers: [ticket.number],
+    allComplete,
+    skipMessage: "Direct mode skips finalIntegrationReview.",
+    deps: params.deps,
+  });
   if (!config.noPr && finalization.prUrl !== null) {
     if (allComplete) {
       console.log(`\nTicket #${ticket.number} draft PR ready: ${finalization.prUrl}`);
@@ -359,6 +396,40 @@ export async function finalizeDirectTicket(params: {
   } else {
     console.log(
       `\nTicket #${ticket.number} complete!${config.noPr ? " (no-PR mode)" : ""}`,
+    );
+  }
+}
+
+export async function finalizeSubagentsSpec(params: {
+  readonly request: SubagentsFinalizeRequest;
+  readonly config: CliConfig;
+  readonly finalIntegrationState: DirectFinalizationState;
+  readonly deps?: Partial<DirectFinalizationDeps>;
+}): Promise<void> {
+  const { request, config, finalIntegrationState } = params;
+  const ctx = request.spec;
+  const ticketNumbers = ctx.tickets.map((ticket) => ticket.number);
+  const allComplete = request.allComplete;
+  const finalization = await finalizeWarmSessionPr({
+    request,
+    config,
+    finalIntegrationState,
+    ticketNumbers,
+    allComplete,
+    skipMessage: "Subagents mode skips finalIntegrationReview.",
+    deps: params.deps,
+  });
+  if (!config.noPr && finalization.prUrl !== null) {
+    if (allComplete) {
+      console.log(`\nSpec #${ctx.specNumber} complete! Draft PR ready: ${finalization.prUrl}`);
+    } else {
+      console.log(
+        `\nTicket(s) ${ticketNumbers.map((number) => `#${number}`).join(", ")} complete! Draft PR stays draft: ${finalization.prUrl}`,
+      );
+    }
+  } else {
+    console.log(
+      `\nSpec #${ctx.specNumber} complete!${config.noPr ? " (no-PR mode)" : ""}`,
     );
   }
 }
@@ -444,7 +515,7 @@ async function main(): Promise<void> {
   }
 
   const directTicket =
-    config.mode === "direct"
+    executionMode === "direct"
       ? (selectedTicket ?? (ctx.tickets.length === 1 ? ctx.tickets[0] : undefined))
       : undefined;
 
@@ -474,7 +545,7 @@ async function main(): Promise<void> {
   };
 
   try {
-    if (config.mode === "direct") {
+    if (executionMode === "direct") {
       if (directTicket === undefined) {
         throw new Error(
           "--mode direct requires a single-ticket Spec or an explicit --ticket <number>.",
@@ -487,6 +558,19 @@ async function main(): Promise<void> {
         ticket,
         deps: createDirectRunnerDeps((request) =>
           finalizeDirectTicket({ request, config, finalIntegrationState }),
+        ),
+        onTelemetry: recordTicketTelemetry,
+      });
+      runStatus = "success";
+      return;
+    }
+
+    if (executionMode === "subagents") {
+      await runSubagentsSpec({
+        config,
+        ctx,
+        deps: createSubagentsRunnerDeps((request) =>
+          finalizeSubagentsSpec({ request, config, finalIntegrationState }),
         ),
         onTelemetry: recordTicketTelemetry,
       });

@@ -23,6 +23,9 @@ export function resolveExecutionMode(mode: RunnerMode): ResolvedExecutionMode {
   if (mode === "direct") {
     return { executionMode: "direct", modeReason: "configured mode: direct" };
   }
+  if (mode === "subagents") {
+    return { executionMode: "subagents", modeReason: "configured mode: subagents" };
+  }
   if (mode === "worktrees") {
     return { executionMode: "worktrees", modeReason: "configured mode: worktrees" };
   }
@@ -46,6 +49,7 @@ export const SandcastleConfigFileSchema = z
     mode: RunnerModeSchema.optional(),
     baseBranch: z.string().min(1).optional(),
     builderModel: ModelSpecSchema.optional(),
+    orchestratorModel: ModelSpecSchema.optional(),
     verifierModels: z.array(ModelSpecSchema).min(1).optional(),
     prModel: ModelSpecSchema.optional(),
     maxRounds: z.number().int().positive().optional(),

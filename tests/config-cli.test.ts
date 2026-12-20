@@ -221,6 +221,12 @@ describe("config & CLI parsing", () => {
       expect(() =>
         parseCliArgs(["--repo", repo, "--spec", "15", "--config", prCfg]),
       ).toThrow(/Invalid config[\s\S]*ModelSpec/i);
+
+      const orchestratorCfg = path.join(repo, "bad-orchestrator.json");
+      writeFileSync(orchestratorCfg, JSON.stringify({ orchestratorModel: badSpec }));
+      expect(() =>
+        parseCliArgs(["--repo", repo, "--spec", "15", "--config", orchestratorCfg]),
+      ).toThrow(/Invalid config[\s\S]*ModelSpec/i);
     }
   });
 
@@ -239,6 +245,10 @@ describe("config & CLI parsing", () => {
       expect(() =>
         parseCliArgs(["--repo", repo, "--spec", "15", "--dry-run", "--pr-model", badSpec]),
       ).toThrow(/--pr-model[\s\S]*ModelSpec/i);
+
+      expect(() =>
+        parseCliArgs(["--repo", repo, "--spec", "15", "--dry-run", "--orchestrator", badSpec]),
+      ).toThrow(/--orchestrator[\s\S]*ModelSpec/i);
 
       expect(() =>
         parseCliArgs([
@@ -307,10 +317,13 @@ describe("config & CLI parsing", () => {
           "15",
           "--builder",
           builderSpec,
+          "--orchestrator",
+          verifierSpec,
           "--verifiers",
           `${verifierSpec},${builderSpec}`,
         ]);
         expect(fromCli.builderModel).toBe(builderSpec);
+        expect(fromCli.orchestratorModel).toBe(verifierSpec);
         expect(fromCli.verifierModels).toEqual([verifierSpec, builderSpec]);
       }),
       { numRuns: 50 },
@@ -381,6 +394,15 @@ describe("config & CLI parsing", () => {
         expect(() =>
           parseCliArgs(["--repo", repo, "--spec", "15", "--verifiers", badSpec]),
         ).toThrow(/--verifiers/);
+
+        writeFileSync(cfgPath, JSON.stringify({ orchestratorModel: badSpec }));
+        expect(() =>
+          parseCliArgs(["--repo", repo, "--spec", "15", "--config", cfgPath]),
+        ).toThrow(/Invalid config/);
+
+        expect(() =>
+          parseCliArgs(["--repo", repo, "--spec", "15", "--orchestrator", badSpec]),
+        ).toThrow(/--orchestrator/);
       }),
       { numRuns: 50 },
     );
@@ -526,6 +548,51 @@ describe("config & CLI parsing", () => {
   });
 });
 
+describe("orchestrator model config & CLI", () => {
+  it("defaults orchestratorModel to the resolved builderModel and honors CLI > config precedence", () => {
+    const repo = makeTempRepo();
+    const emptyCfg = path.join(repo, "empty.json");
+    writeFileSync(emptyCfg, "{}");
+
+    const defaults = parseCliArgs(["--repo", repo, "--spec", "15", "--config", emptyCfg]);
+    expect(defaults.orchestratorModel).toBe(defaults.builderModel);
+
+    const cliBuilder = parseCliArgs([
+      "--repo",
+      repo,
+      "--spec",
+      "15",
+      "--config",
+      emptyCfg,
+      "--builder",
+      "opencode/cli-builder",
+    ]);
+    expect(cliBuilder.orchestratorModel).toBe("opencode/cli-builder");
+
+    writeFileSync(
+      path.join(repo, "sandcastle.config.json"),
+      JSON.stringify({
+        builderModel: "opencode/config-builder",
+        orchestratorModel: "opencode/config-orchestrator#high",
+      }),
+    );
+    const fromConfig = parseCliArgs(["--repo", repo, "--spec", "15"]);
+    expect(fromConfig.builderModel).toBe("opencode/config-builder");
+    expect(fromConfig.orchestratorModel).toBe("opencode/config-orchestrator#high");
+
+    const overridden = parseCliArgs([
+      "--repo",
+      repo,
+      "--spec",
+      "15",
+      "--orchestrator",
+      "opencode/cli-orchestrator",
+    ]);
+    expect(overridden.orchestratorModel).toBe("opencode/cli-orchestrator");
+    expect(overridden.builderModel).toBe("opencode/config-builder");
+  });
+});
+
 describe("execution mode config & CLI", () => {
   it("defaults to worktrees and honors CLI > config > default precedence for --mode and --strict", () => {
     const repo = makeTempRepo();
@@ -583,6 +650,9 @@ describe("execution mode config & CLI", () => {
       modeReason: "configured mode: worktrees",
     });
     expect(resolveExecutionMode("auto").executionMode).toBe("worktrees");
-    expect(resolveExecutionMode("subagents").executionMode).toBe("worktrees");
+    expect(resolveExecutionMode("subagents")).toEqual({
+      executionMode: "subagents",
+      modeReason: "configured mode: subagents",
+    });
   });
 });

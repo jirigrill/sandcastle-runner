@@ -195,6 +195,34 @@ describe("run summary", () => {
     expect(summary.postFlightGate?.riskFlags).not.toBe(riskFlags);
   });
 
+  it("records subagents execution mode with completed ticket statuses", () => {
+    const summary = buildRunSummary(
+      makeParams({
+        executionMode: "subagents",
+        modeReason: "configured mode: subagents",
+        tickets: [
+          {
+            ticketNumber: 23,
+            title: "Subagents mode",
+            status: "completed",
+            durationMs: 9000,
+            roundsExecuted: 2,
+            deterministicGateFailures: 1,
+            consensusReview: {
+              phase1Approvals: 0,
+              phase2Debates: 0,
+              phase3Syntheses: 0,
+            },
+          },
+        ],
+      }),
+    );
+
+    expect(summary.executionMode).toBe("subagents");
+    expect(summary.modeReason).toBe("configured mode: subagents");
+    expect(summary.tickets[0]?.status).toBe("completed");
+  });
+
   it("formats run-summary.json as formatted JSON and persists it under .sandcastle/logs", () => {
     const repoPath = makeTempRepo();
     const summary = buildRunSummary(makeParams());

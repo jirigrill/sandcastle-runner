@@ -96,6 +96,7 @@ function makeConfig(repo: string, overrides: Partial<CliConfig> = {}): CliConfig
     baseBranch: "main",
     integrationBranch: "integration/spec-42",
     builderModel: "opencode/builder",
+    orchestratorModel: "opencode-go/orchestrator#high",
     verifierModels: ["opencode/v1#high", "opencode/v2#high"],
     prModel: "opencode/pr",
     maxRounds: 4,
