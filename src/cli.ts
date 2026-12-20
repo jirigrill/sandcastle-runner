@@ -20,6 +20,10 @@ export interface CliConfig {
   readonly integrationBranch: string;
   readonly builderModel: string;
   readonly orchestratorModel: string;
+  readonly triageModel: string | null;
+  readonly triageShadow: boolean;
+  readonly escalateDiffLines: number;
+  readonly escalateDiffFiles: number;
   readonly verifierModels: readonly string[];
   readonly prModel: string;
   readonly maxRounds: number;
@@ -39,7 +43,7 @@ export interface CliConfig {
 const USAGE =
   "Usage: pnpm run:spec -- --repo <path> (--spec <issue-number> | --spec-file <path>) [--ticket <issue-number>] " +
   "[--mode auto|direct|subagents|worktrees] [--strict] [--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <ModelSpec>] " +
-  "[--orchestrator <ModelSpec>] [--verifiers <ModelSpec,ModelSpec>] [--pr-model <ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
+  "[--orchestrator <ModelSpec>] [--triage-model <ModelSpec>] [--no-triage] [--triage-shadow] [--no-triage-shadow] [--verifiers <ModelSpec,ModelSpec>] [--pr-model <ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
   "[--verifier-timeout 1200] [--skills-dir <path>] [--verify-command <sh-command>] [--builder-full-tools] [--no-web] [--fast] [--fresh] [--no-pr] [--dry-run]\n" +
   "ModelSpec format: provider/model[#effort] (e.g. opencode-go/deepseek-v4.1-flash#high; omit #<effort> for provider default)";
 
@@ -103,6 +107,8 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   let allowWebOverride: boolean | undefined;
   let strictMode = false;
   let fastVerifyOverride: boolean | undefined;
+  let triageDisabled = false;
+  let triageShadowOverride: boolean | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -135,6 +141,18 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     }
     if (arg === "--fast") {
       fastVerifyOverride = true;
+      continue;
+    }
+    if (arg === "--no-triage") {
+      triageDisabled = true;
+      continue;
+    }
+    if (arg === "--triage-shadow") {
+      triageShadowOverride = true;
+      continue;
+    }
+    if (arg === "--no-triage-shadow") {
+      triageShadowOverride = false;
       continue;
     }
     if (!arg.startsWith("--")) {
@@ -181,6 +199,7 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   const rawSkillsDir = flags.get("skills-dir") ?? fileCfg.skillsDir;
   const builderFlag = flags.get("builder");
   const orchestratorFlag = flags.get("orchestrator");
+  const triageModelFlag = flags.get("triage-model");
   const prModelFlag = flags.get("pr-model");
   const verifyCommandFlag = flags.get("verify-command");
   const rawVerifyCommand =
@@ -205,6 +224,11 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
       ? parseModelSpec(builderFlag, "builder")
       : (fileCfg.builderModel ?? DEFAULT_RUNNER_CONFIG.builderModel);
 
+  const resolvedTriageModel =
+    triageModelFlag !== undefined
+      ? parseModelSpec(triageModelFlag, "triage-model")
+      : (fileCfg.triageModel ?? DEFAULT_RUNNER_CONFIG.triageModel);
+
   return {
     repoPath,
     configPath,
@@ -219,6 +243,15 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
       orchestratorFlag !== undefined
         ? parseModelSpec(orchestratorFlag, "orchestrator")
         : (fileCfg.orchestratorModel ?? builderModel),
+    triageModel: triageDisabled ? null : resolvedTriageModel,
+    triageShadow:
+      triageShadowOverride ??
+      fileCfg.triageShadow ??
+      DEFAULT_RUNNER_CONFIG.triageShadow,
+    escalateDiffLines:
+      fileCfg.escalateDiffLines ?? DEFAULT_RUNNER_CONFIG.escalateDiffLines,
+    escalateDiffFiles:
+      fileCfg.escalateDiffFiles ?? DEFAULT_RUNNER_CONFIG.escalateDiffFiles,
     verifierModels: parseModelList(
       flags.get("verifiers") ?? flags.get("verifier"),
       fileCfg.verifierModels ?? DEFAULT_RUNNER_CONFIG.verifierModels,

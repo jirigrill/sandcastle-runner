@@ -2,7 +2,7 @@
 
 Reusable TypeScript orchestrator built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that implements a GitHub Spec or offline local Spec JSON + sub-issue task graph in parallel using an iterative **Builder ↔ Verifier** loop in OpenCode inside macOS Seatbelt sandboxes.
 
-In v2, the execution architecture spans three modes: **`direct`** (one warm session + `DeterministicGate` + `PostFlightGate`), **`subagents`** (one warm `Orchestrator` delegating to read-only cross-model `Verifier` subagents), and **`worktrees`** (isolated per-ticket worktree DAG). Explicit `--mode direct`, `--mode subagents`, and `--mode worktrees` / `--strict` execute those modes; the planned `auto` router selects only between `direct` and `subagents` (never `worktrees`) and currently falls back to `worktrees`. See [`docs/adr/0001-adaptive-execution-modes.md`](./docs/adr/0001-adaptive-execution-modes.md) and [`GLOSSARY.md`](./GLOSSARY.md).
+In v2, the execution architecture spans three modes: **`direct`** (one warm session + `DeterministicGate` + 2-layer `PostFlightGate`), **`subagents`** (one warm `Orchestrator` delegating to read-only cross-model `Verifier` subagents), and **`worktrees`** (isolated per-ticket worktree DAG). The default **`--mode auto`** routes multi-ticket Specs to `subagents` and single-ticket / `--ticket` / standalone tasks to `direct` unless System 1 pre-flight triage flags `>= 2` complexity signals, returns low confidence, or errors/times out (then `subagents`); `worktrees` is never auto-selected. Explicit `--mode direct`, `--mode subagents`, and `--mode worktrees` / `--strict` always override `auto`. See [`docs/adr/0001-adaptive-execution-modes.md`](./docs/adr/0001-adaptive-execution-modes.md) and [`GLOSSARY.md`](./GLOSSARY.md).
 
 > **Current limitation:** `sandcastle-runner` currently supports **OpenCode models only** (via the `opencode` CLI) and requires **macOS** (Seatbelt sandbox).
 
@@ -12,7 +12,7 @@ In v2, the execution architecture spans three modes: **`direct`** (one warm sess
 | --- | --- | --- | --- |
 | `direct` | `auto` for standalone issues or 1-ticket Specs | One warm OpenCode session on `integrationBranch` (`builderShellOnly: true`, respecting `allowWeb`) | Host `DeterministicGate` (`verifyCommand`) -> warm `RunResult.resume()` fix loop -> 2-layer `PostFlightGate` (Layer 1 deterministic diff/sensitive-path/retry triggers; Layer 2 System 1 risk checklist with fail-closed escalation to System 2 Verifier) |
 | `subagents` | `auto` for multi-ticket Specs (or complex 1-ticket issues flagged by pre-flight triage) | One warm `Orchestrator` delegating to injected read-only `Verifier` subagents and shell-only `Builder` subagents | Orchestrator milestone commits + host `DeterministicGate` with warm `RunResult.resume()` fix loop |
-| `worktrees` | **Explicit opt-in only** in v2 (`--mode worktrees` / `--strict`; default fallback until `auto` routing lands) | Bounded-concurrency DAG scheduler with one isolated git worktree per ticket, parallel execution, and atomic `--no-ff` merge onto `integrationBranch` | Reusable `Sandbox` handle per ticket worktree (`wt.createSandbox()`), warm `RunResult.resume()` for Round 2+ fix rounds, `ConsensusReview` (optional single verifier with `--fast`), post-merge `IntegrationBranch` `verifyCommand`, and transient-error retries |
+| `worktrees` | **Explicit opt-in only** in v2 (`--mode worktrees` / `--strict`; never auto-selected) | Bounded-concurrency DAG scheduler with one isolated git worktree per ticket, parallel execution, and atomic `--no-ff` merge onto `integrationBranch` | Reusable `Sandbox` handle per ticket worktree (`wt.createSandbox()`), warm `RunResult.resume()` for Round 2+ fix rounds, `ConsensusReview` (optional single verifier with `--fast`), post-merge `IntegrationBranch` `verifyCommand`, and transient-error retries |
 
 ### Worktrees Mode Pipeline (Explicit Opt-In)
 
@@ -91,9 +91,14 @@ All user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.c
 
 | Parameter (`sandcastle.config.json`) | CLI Override | Default | Description |
 | --- | --- | --- | --- |
+| `mode` | `--mode <auto\|direct\|subagents\|worktrees>` / `--strict` | `"auto"` | Execution mode; `auto` routes multi-ticket Specs to `subagents` and single-ticket tasks to `direct` unless live pre-flight triage escalates; `--strict` is an alias for `--mode worktrees` |
 | `baseBranch` | `--base-branch <branch>` | `"main"` | Base branch used to create/compare the integration branch |
 | `builderModel` | `--builder <ModelSpec>` | `"opencode-go/deepseek-v4.1-flash#high"` | OpenCode `ModelSpec` (`provider/model[#effort]`) for Builder; omit `#<effort>` for provider default |
 | `orchestratorModel` | `--orchestrator <ModelSpec>` | defaults to `builderModel` | OpenCode `ModelSpec` for the `subagents` mode Orchestrator session |
+| `triageModel` | `--triage-model <ModelSpec>` / `--no-triage` | `"opencode-go/claude-haiku-5-5"` | Fast System 1 model for pre-flight routing and PostFlightGate Layer 2 risk checklist; `--no-triage` disables all System 1 calls |
+| `triageShadow` | `--triage-shadow` / `--no-triage-shadow` | `true` | Log PostFlightGate Layer 2 risk flags and ship/escalate vote in `RunSummary` while still running the System 2 Verifier for false-negative calibration |
+| `escalateDiffLines` | - | `150` | PostFlightGate Layer 1 hard-escalation threshold: changed lines strictly greater than this value escalate to System 2 |
+| `escalateDiffFiles` | - | `5` | PostFlightGate Layer 1 hard-escalation threshold: changed files strictly greater than this value escalate to System 2 |
 | `verifierModels` | `--verifiers <ModelSpec,ModelSpec>` | `["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#high"]` | 1+ OpenCode `ModelSpec` entries (`provider/model[#effort]`) for Verifiers (2+ enables peer debate & consensus; `verifierModels[0]` synthesizes the Phase 3 consensus verdict); effort is tuned per model or omitted for provider default |
 | `prModel` | `--pr-model <ModelSpec>` | `"opencode-go/qwen3.8-flash#xhigh"` | OpenCode `ModelSpec` (`provider/model[#effort]`) used to generate the PR body via the `pr` skill |
 | `maxRounds` | `--max-rounds <n>` | `4` | Max Builder ↔ Verifier rounds per ticket |
@@ -140,7 +145,7 @@ Run a **single ticket** first (keeps the PR as Draft so you can inspect prompts,
 pnpm run:spec -- --repo /path/to/repo --spec 15 --ticket 16
 ```
 
-Run the **entire spec** in parallel across the dependency frontier:
+Run the **entire spec** (default `auto` routes multi-ticket Specs to `subagents`; use `--mode worktrees` for the isolated parallel worktree DAG):
 ```bash
 pnpm run:spec -- --repo /path/to/repo --spec 15
 ```
@@ -152,7 +157,7 @@ pnpm run:spec -- --repo /path/to/repo --spec 15 --verify-command "npm test" --no
 
 Run the worktrees pipeline with a single fast verifier on small clean ticket diffs (large diffs still escalate to full consensus):
 ```bash
-pnpm run:spec -- --repo /path/to/repo --spec 15 --fast
+pnpm run:spec -- --repo /path/to/repo --spec 15 --mode worktrees --fast
 ```
 
 ### Additional CLI Flags
@@ -165,13 +170,16 @@ pnpm run:spec -- --repo /path/to/repo --spec 15 --fast
 - `--verify-command <cmd>` — override `verifyCommand` (non-empty shell command executed via `sh -lc`)
 - `--no-web` — deny `websearch` and `webfetch` for Builder, Orchestrator, and Verifier sessions/subagents
 - `--fast` — set `fastVerify: true` (single `verifierModels[0]` review on small/clean ticket diffs; full consensus on large diffs and final integration review)
-- `--mode <auto|direct|subagents|worktrees>` / `--strict` — execute `direct`, `subagents`, or `worktrees` explicitly (`--strict` is an alias for `--mode worktrees`; `auto` routing is still planned and currently falls back to `worktrees`)
+- `--mode <auto|direct|subagents|worktrees>` / `--strict` — execution mode (default `auto`; `--strict` is an alias for `--mode worktrees`; explicit modes always override `auto`)
 - `--orchestrator <ModelSpec>` — override `orchestratorModel` for `subagents` mode (defaults to the resolved `builderModel`)
+- `--triage-model <ModelSpec>` — override `triageModel` for System 1 pre-flight routing and PostFlightGate Layer 2
+- `--no-triage` — disable all System 1 triage calls (pre-flight routing falls back to `direct` for single-ticket tasks)
+- `--triage-shadow` / `--no-triage-shadow` — enable or disable PostFlightGate Layer 2 shadow mode (default enabled)
 - `--dry-run` — print task graph and exit without running agents
 
 ## Run Telemetry & Isolated OpenCode Data
 
-- Every non-dry-run Spec execution writes `.sandcastle/logs/run-summary.json` (formatted JSON), including on failure. It records Spec metadata, the active config snapshot (`builderModel`, `verifierModels`, `verifyCommand`, `allowWeb`, `concurrency`, `maxRounds`), overall status and duration, per-`Ticket` status/duration/rounds/`DeterministicGate` failures/`ConsensusReview` Phase 1/2/3 counts, and the final `IntegrationBranch` review rounds and verification outcome when applicable.
+- Every non-dry-run Spec execution writes `.sandcastle/logs/run-summary.json` (formatted JSON), including on failure. It records Spec metadata, the active config snapshot (`builderModel`, `verifierModels`, `verifyCommand`, `allowWeb`, `concurrency`, `maxRounds`), `executionMode`, `modeReason`, optional `postFlightGate` outcome (escalation reason, Layer 2 risk flags, shadow vote, Verifier approval), overall status and duration, per-`Ticket` status/duration/rounds/`DeterministicGate` failures/`ConsensusReview` Phase 1/2/3 counts, and the final `IntegrationBranch` review rounds and verification outcome when applicable.
 - Per-command verification output logs are written under `.sandcastle/logs/` with bounded tails embedded in verification evidence and PR bodies.
 - `worktrees` mode reuses one `Sandbox` handle per ticket worktree, warm-resumes Round 2+ Builder fixes via `RunResult.resume(feedback)`, and runs `verifyCommand` on `integrationBranch` immediately after every ticket merge to surface cross-ticket regressions early. Verifier prompt templates include the 4-point anti-shortcut checklist (fixture/asset authenticity, `CODING_STANDARDS.md` property-test coverage, boot/initial-state symmetry, and UTC rollover/staleness/5xx negative-caching).
 - When `XDG_DATA_HOME` is set on the host, the directory is created if needed, mounted read-write into the Seatbelt sandbox, and forwarded as `XDG_DATA_HOME` for isolated OpenCode session/cost accounting (`opencode.db`). When unset, no extra mount or env var is added.

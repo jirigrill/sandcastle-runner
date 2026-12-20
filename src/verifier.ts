@@ -103,7 +103,7 @@ async function runSingleReview(
         name,
         cwd,
         branchStrategy: { type: "head" },
-        agent: createAgent(model, { allowWeb }),
+        agent: createAgent(model, { allowWeb, readOnly: true }),
         sandbox: createSandbox(skillsDir),
         hooks: createSandboxHooks(),
         promptFile,

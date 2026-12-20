@@ -1,7 +1,11 @@
 {
-  "mode": "worktrees",
+  "mode": "auto",
   "baseBranch": "main",
   "builderModel": "opencode-go/deepseek-v4.1-flash#high",
+  "triageModel": "opencode-go/claude-haiku-5-5",
+  "triageShadow": true,
+  "escalateDiffLines": 150,
+  "escalateDiffFiles": 5,
   "verifierModels": [
     "opencode-go/qwen3.8-flash#xhigh",
     "opencode-go/hy4-flash#high"

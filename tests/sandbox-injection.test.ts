@@ -119,3 +119,26 @@ describe("subagent Seatbelt injection", () => {
     expect(fileCopy?.sandbox.onSandboxReady[0]?.command).toContain("auth.json");
   });
 });
+describe("read-only Verifier permissions", () => {
+  it("denies edit and task while preserving allowWeb-aware web tools", () => {
+    const web = JSON.parse(
+      buildAgentEnv({ readOnly: true, allowWeb: true }).OPENCODE_CONFIG_CONTENT!,
+    );
+    expect(web.permission).toEqual({
+      edit: "deny",
+      task: "deny",
+      websearch: "allow",
+      webfetch: "allow",
+    });
+
+    const noWeb = JSON.parse(
+      buildAgentEnv({ readOnly: true, allowWeb: false }).OPENCODE_CONFIG_CONTENT!,
+    );
+    expect(noWeb.permission).toEqual({
+      edit: "deny",
+      task: "deny",
+      websearch: "deny",
+      webfetch: "deny",
+    });
+  });
+});
