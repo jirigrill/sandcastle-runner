@@ -36,6 +36,14 @@ Read `AGENTS.md`, `GLOSSARY.md`, and `{{SKILLS_DIR}}/code-review/SKILL.md`, then
 4. **Minimality, Abstraction Quality & Smallest Clean Diff:** Actively challenge whether the exact same functionality can be achieved with **fewer lines of code and less complexity**. Flag unnecessary indirection, shallow pass-through modules that leak state or reconciliation into callers, premature/unused abstractions, duplicated logic, dead code, verbose boilerplate, or speculative scaffolding not required by ticket #{{TASK_ID}}. Enforce the smallest, cleanest, most idiomatic change that fully covers every Acceptance Criterion.
 5. **Test Quality:** Tests verify real external behavior and all Acceptance Criteria deterministically without testing private implementation details.
 
+# ANTI-SHORTCUT VERIFICATION CHECKLIST
+
+Verify each class against the actual repository contents (not only the diff):
+1. **Fixture & media asset authenticity:** External API fixtures match the real upstream schema and preserve every real status/code branch (no fabricated payloads or silently dropped rows); media assets are genuinely non-empty, non-placeholder files and are referenced consistently.
+2. **`CODING_STANDARDS.md` property-test coverage:** Every stateful controller, parser, and module has substantive `fast-check` property-based tests with structure-aware generators that hit non-trivial branches, not just one module or a token test.
+3. **Boot/initial-state symmetry:** Boot and initial states obey the same timeouts, defaults, and invariants as steady-state transitions (for example, startup timeout on the first observation and symmetric initial UI/toolbar state).
+4. **External time/date boundaries:** Verify UTC midnight/date rollovers (UTC rollover), observation timestamp staleness, and negative-caching of 5xx errors (never negative-cache 5xx/transient failures).
+
 # ADVERSARIAL REVIEW DISCIPLINE (Staff+ Standard)
 
 1. **No Filler / No Lint:** Do NOT report formatting, stylistic preferences, naming nitpicks, generic "add more tests" requests, or unreachable hypotheticals. Report only concrete, blocking defects (correctness bugs, spec/AC gaps, security/leak hazards, invariant violations, or clear dead/redundant bloat).

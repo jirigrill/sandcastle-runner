@@ -32,13 +32,14 @@ export interface CliConfig {
   readonly resumeTicket: boolean;
   readonly verifyCommand: string;
   readonly allowWeb: boolean;
+  readonly fastVerify: boolean;
 }
 
 const USAGE =
   "Usage: pnpm run:spec -- --repo <path> (--spec <issue-number> | --spec-file <path>) [--ticket <issue-number>] " +
   "[--mode auto|direct|subagents|worktrees] [--strict] [--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <ModelSpec>] " +
   "[--verifiers <ModelSpec,ModelSpec>] [--pr-model <ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
-  "[--verifier-timeout 1200] [--skills-dir <path>] [--verify-command <sh-command>] [--builder-full-tools] [--no-web] [--fresh] [--no-pr] [--dry-run]\n" +
+  "[--verifier-timeout 1200] [--skills-dir <path>] [--verify-command <sh-command>] [--builder-full-tools] [--no-web] [--fast] [--fresh] [--no-pr] [--dry-run]\n" +
   "ModelSpec format: provider/model[#effort] (e.g. opencode-go/deepseek-v4.1-flash#high; omit #<effort> for provider default)";
 
 function parseModeFlag(raw: string): RunnerMode {
@@ -100,6 +101,7 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   let resumeTicketOverride: boolean | undefined;
   let allowWebOverride: boolean | undefined;
   let strictMode = false;
+  let fastVerifyOverride: boolean | undefined;
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -128,6 +130,10 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     }
     if (arg === "--strict") {
       strictMode = true;
+      continue;
+    }
+    if (arg === "--fast") {
+      fastVerifyOverride = true;
       continue;
     }
     if (!arg.startsWith("--")) {
@@ -243,5 +249,7 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
       resumeTicketOverride ?? fileCfg.resumeTicket ?? DEFAULT_RUNNER_CONFIG.resumeTicket,
     verifyCommand,
     allowWeb: allowWebOverride ?? fileCfg.allowWeb ?? DEFAULT_RUNNER_CONFIG.allowWeb,
+    fastVerify:
+      fastVerifyOverride ?? fileCfg.fastVerify ?? DEFAULT_RUNNER_CONFIG.fastVerify,
   };
 }

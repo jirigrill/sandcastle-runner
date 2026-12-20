@@ -60,6 +60,7 @@ export const SandcastleConfigFileSchema = z
       .refine((value) => value.trim().length > 0, "verifyCommand must be non-empty")
       .optional(),
     allowWeb: z.boolean().optional(),
+    fastVerify: z.boolean().optional(),
     skillsDir: z.string().min(1).optional(),
   })
   .strict();
@@ -81,6 +82,7 @@ export interface RunnerDefaults {
   readonly noPr: boolean;
   readonly verifyCommand: string;
   readonly allowWeb: boolean;
+  readonly fastVerify: boolean;
   readonly skillsDir: string;
 }
 
@@ -99,6 +101,7 @@ export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
   noPr: false,
   verifyCommand: DEFAULT_VERIFY_COMMAND,
   allowWeb: true,
+  fastVerify: false,
   skillsDir: path.join(homedir(), ".agents/skills"),
 };
 

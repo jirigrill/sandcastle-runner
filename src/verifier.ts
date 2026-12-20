@@ -14,6 +14,43 @@ export const ReviewSchema = z.object({
 
 export type ReviewResult = z.infer<typeof ReviewSchema>;
 
+export const FAST_VERIFY_MAX_DIFF_LINES = 150;
+export const FAST_VERIFY_MAX_DIFF_FILES = 5;
+
+export interface DiffStats {
+  readonly changedLines: number;
+  readonly changedFiles: number;
+}
+
+export interface VerifierSelectionParams {
+  readonly verifierModels: readonly string[];
+  readonly fastVerify: boolean;
+  readonly diffStats?: DiffStats | null;
+  readonly isFinalReview?: boolean;
+  readonly hadDeterministicGateFailure?: boolean;
+}
+
+export function selectVerifierModels(params: VerifierSelectionParams): readonly string[] {
+  const {
+    verifierModels,
+    fastVerify,
+    diffStats = null,
+    isFinalReview = false,
+    hadDeterministicGateFailure = false,
+  } = params;
+
+  if (!fastVerify || isFinalReview || hadDeterministicGateFailure || verifierModels.length <= 1) {
+    return [...verifierModels];
+  }
+  if (diffStats === null) {
+    return [...verifierModels];
+  }
+  const isSmallCleanDiff =
+    diffStats.changedLines <= FAST_VERIFY_MAX_DIFF_LINES &&
+    diffStats.changedFiles <= FAST_VERIFY_MAX_DIFF_FILES;
+  return isSmallCleanDiff ? [verifierModels[0]!] : [...verifierModels];
+}
+
 export type ConsensusReviewEvent =
   | "phase1-approved"
   | "phase2-debate"

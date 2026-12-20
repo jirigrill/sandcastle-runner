@@ -16,5 +16,6 @@
   "noPr": false,
   "verifyCommand": "pnpm verify",
   "allowWeb": true,
+  "fastVerify": false,
   "skillsDir": "~/.agents/skills"
 }

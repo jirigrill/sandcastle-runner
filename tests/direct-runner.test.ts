@@ -94,6 +94,7 @@ function makeConfig(repoPath: string, overrides: Partial<CliConfig> = {}): CliCo
     resumeTicket: true,
     verifyCommand: "pnpm verify",
     allowWeb: true,
+    fastVerify: false,
     ...overrides,
   };
 }
