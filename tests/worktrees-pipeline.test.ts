@@ -260,6 +260,47 @@ describe("worktrees ticket pipeline upgrades", () => {
     }
   });
 
+  it("does not fail a merged ticket when worktree.close() rejects during teardown", async () => {
+    const { repo, parent } = makeRepo();
+    const { worktreePath, branch } = makeWorktree(parent);
+    const run = vi.fn(async () => {
+      commitFile(worktreePath, "feature.txt", "feature\n", "implement");
+      return makeRunResult();
+    });
+    const sandbox = { branch, worktreePath, run, close: vi.fn() } as unknown as Sandbox;
+    const harness = makeDeps({
+      worktreePath,
+      branch,
+      sandbox,
+      verdicts: [{ approved: true, summary: "Approved", issues: [] }],
+    });
+    harness.closeWorktree.mockRejectedValueOnce(new Error("worktree busy"));
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const telemetry = vi.fn();
+
+    try {
+      await expect(
+        runTicketPipeline(
+          makeConfig(repo),
+          makeCtx(),
+          makeTicket(),
+          new AsyncMutex(),
+          vi.fn(async () => {}),
+          telemetry,
+          harness.deps,
+        ),
+      ).resolves.toBeUndefined();
+      expect(harness.closeWorktree).toHaveBeenCalledTimes(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("ticket #1"),
+        expect.any(Error),
+      );
+      expect(telemetry).toHaveBeenCalledWith(expect.objectContaining({ status: "merged" }));
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
   it("runs verifyCommand on the integration branch immediately after merging each ticket", async () => {
     const { repo, parent } = makeRepo();
     const { worktreePath, branch } = makeWorktree(parent);

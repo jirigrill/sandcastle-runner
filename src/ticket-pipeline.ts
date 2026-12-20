@@ -451,7 +451,11 @@ export async function runTicketPipeline(
           }
         }
       } finally {
-        await wt.close();
+        try {
+          await wt.close();
+        } catch (err) {
+          console.warn(`[ticket #${ticket.number}] worktree close failed:`, err);
+        }
       }
     }
   } finally {

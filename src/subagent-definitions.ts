@@ -170,21 +170,37 @@ function registerExitCleanup(): void {
   }
   exitHookRegistered = true;
   process.once("exit", cleanupMaterializedSubagents);
+  process.once("SIGINT", () => {
+    cleanupMaterializedSubagents();
+    process.kill(process.pid, "SIGINT");
+  });
+  process.once("SIGTERM", () => {
+    cleanupMaterializedSubagents();
+    process.kill(process.pid, "SIGTERM");
+  });
 }
 
 export function materializeSubagentDefinitions(
   definitions: readonly SubagentDefinition[],
 ): MaterializedSubagentDefinitions {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "sandcastle-subagent-defs-")));
-  chmodSync(dir, 0o700);
-  const files = definitions.map((definition) => {
-    const filePath = path.join(dir, definition.filename);
-    writeFileSync(filePath, definition.content, { encoding: "utf8", mode: 0o600 });
-    chmodSync(filePath, 0o600);
-    return filePath;
-  });
   materializedDirs.add(dir);
   registerExitCleanup();
+
+  let files: string[];
+  try {
+    chmodSync(dir, 0o700);
+    files = definitions.map((definition) => {
+      const filePath = path.join(dir, definition.filename);
+      writeFileSync(filePath, definition.content, { encoding: "utf8", mode: 0o600 });
+      chmodSync(filePath, 0o600);
+      return filePath;
+    });
+  } catch (err) {
+    materializedDirs.delete(dir);
+    rmSync(dir, { recursive: true, force: true });
+    throw err;
+  }
 
   let cleaned = false;
   const cleanup = (): void => {

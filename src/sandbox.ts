@@ -126,9 +126,28 @@ export function cleanupOpenCodeAuth(): void {
   }
 }
 
-function ensureExportedAuthPath(): string | null {
+function registerAuthCleanup(): void {
+  if (exitHookRegistered) {
+    return;
+  }
+  exitHookRegistered = true;
+  process.once("exit", cleanupOpenCodeAuth);
+  process.once("SIGINT", () => {
+    cleanupOpenCodeAuth();
+    process.kill(process.pid, "SIGINT");
+  });
+  process.once("SIGTERM", () => {
+    cleanupOpenCodeAuth();
+    process.kill(process.pid, "SIGTERM");
+  });
+}
+
+export function ensureExportedAuthPath(): string | null {
   if (exportedAuthPath !== null && existsSync(exportedAuthPath)) {
     return exportedAuthPath;
+  }
+  if (exportedAuthDir !== null) {
+    cleanupOpenCodeAuth();
   }
 
   const exportedJson = execFileSync("opencode", ["auth", "export"], {
@@ -137,17 +156,18 @@ function ensureExportedAuthPath(): string | null {
   });
 
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "sandcastle-opencode-auth-")));
-  chmodSync(dir, 0o700);
-  const filePath = path.join(dir, "auth-export.json");
-  writeFileSync(filePath, exportedJson, { encoding: "utf8", mode: 0o600 });
-  chmodSync(filePath, 0o600);
-
   exportedAuthDir = dir;
-  exportedAuthPath = filePath;
+  registerAuthCleanup();
 
-  if (!exitHookRegistered) {
-    exitHookRegistered = true;
-    process.once("exit", cleanupOpenCodeAuth);
+  try {
+    chmodSync(dir, 0o700);
+    const filePath = path.join(dir, "auth-export.json");
+    writeFileSync(filePath, exportedJson, { encoding: "utf8", mode: 0o600 });
+    chmodSync(filePath, 0o600);
+    exportedAuthPath = filePath;
+  } catch (err) {
+    cleanupOpenCodeAuth();
+    throw err;
   }
 
   return exportedAuthPath;

@@ -240,12 +240,16 @@ async function generateAndApplyPrBody(
   console.log(`Updated PR body: ${prUrl}`);
 }
 
-async function prepareIntegrationBranch(
+export async function prepareIntegrationBranch(
   repoPath: string,
   branch: string,
   baseBranch: string,
 ): Promise<void> {
-  const status = await mustExec("git", ["status", "--porcelain"], repoPath);
+  const status = await mustExec(
+    "git",
+    ["status", "--porcelain", "--", ":!.sandcastle"],
+    repoPath,
+  );
   if (status.length > 0) {
     throw new Error(
       `Target repo ${repoPath} has uncommitted changes. Commit or stash first:\n${status}`,
@@ -779,7 +783,8 @@ async function main(): Promise<void> {
             { label: `spec #${ctx.specNumber} final-fix r${round}` },
           );
         },
-        getWorkingTreeStatus: () => mustExec("git", ["status", "--porcelain"], config.repoPath),
+        getWorkingTreeStatus: () =>
+          mustExec("git", ["status", "--porcelain", "--", ":!.sandcastle"], config.repoPath),
         runFinalVerification: async () => {
           const outcome = await runHostFinalVerification(
             config.repoPath,

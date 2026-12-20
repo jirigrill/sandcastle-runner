@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -126,6 +127,32 @@ describe("subagent definitions", () => {
     materialized.cleanup();
     expect(existsSync(materialized.dir)).toBe(false);
     materialized.cleanup();
+  });
+
+  it("removes the ephemeral temp dir when writing a definition fails", () => {
+    const subagentDirs = (): string[] =>
+      readdirSync(tmpdir()).filter((entry) =>
+        entry.startsWith("sandcastle-subagent-defs-"),
+      );
+    const before = subagentDirs();
+    expect(() =>
+      materializeSubagentDefinitions([
+        { name: "bad", filename: "missing-dir/bad.md", content: "content" },
+      ]),
+    ).toThrow();
+    expect(subagentDirs()).toEqual(before);
+  });
+
+  it("registers cleanup handlers for exit and termination signals", () => {
+    const materialized = materializeSubagentDefinitions([
+      { name: "custom", filename: "custom.md", content: "hello" },
+    ]);
+    try {
+      expect(process.listenerCount("SIGINT")).toBeGreaterThan(0);
+      expect(process.listenerCount("SIGTERM")).toBeGreaterThan(0);
+    } finally {
+      materialized.cleanup();
+    }
   });
 
   it("accepts explicit filenames/content when materializing prebuilt definitions", () => {

@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runHostFinalVerification } from "../src/run-spec.js";
+import { prepareIntegrationBranch, runHostFinalVerification } from "../src/run-spec.js";
 import { runDeterministicGates } from "../src/ticket-pipeline.js";
 
 const tempDirs: string[] = [];
@@ -144,5 +144,21 @@ describe("configurable verify command execution", () => {
     expect(failed.summary).toContain("Exit code: 5");
     expect(failed.failureMessage).toContain("printf 'custom-final-fail'; exit 5");
     expect(failed.failureMessage).not.toContain("pnpm verify");
+  });
+
+  it("ignores .sandcastle/ in the worktrees host-branch preparation guard and still rejects stray changes", async () => {
+    const { repo } = makeGitRepoWithCommit();
+    git(repo, "checkout", "-q", "-b", "integration/spec-42");
+    mkdirSync(path.join(repo, ".sandcastle", "worktrees"), { recursive: true });
+    writeFileSync(path.join(repo, ".sandcastle", "worktrees", "dirty.txt"), "runtime\n");
+
+    await expect(
+      prepareIntegrationBranch(repo, "integration/spec-42", "main"),
+    ).resolves.toBeUndefined();
+
+    writeFileSync(path.join(repo, "stray.txt"), "untracked\n");
+    await expect(
+      prepareIntegrationBranch(repo, "integration/spec-42", "main"),
+    ).rejects.toThrow(/uncommitted changes/);
   });
 });

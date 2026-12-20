@@ -144,6 +144,7 @@ async function runStructuredTriage<S extends z.ZodType>(
     agent: createAgent(options.model, {
       allowWeb: options.allowWeb === true,
       disableSubagents: true,
+      readOnly: true,
     }),
     sandbox: createSandbox(options.skillsDir),
     hooks: createSandboxHooks(),
