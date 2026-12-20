@@ -1,0 +1,219 @@
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import type { CliConfig } from "./cli.js";
+import {
+  type ExecResult, type PreparedBranch, detectCompletedTickets, execCmd, execShell,
+  getDiffStat, mustExec, prepareBranch, pushBranch, runDeterministicGate,
+} from "./git.js";
+import { loadPrompt } from "./prompts.js";
+import { type AgentRunner, type BuilderSession, createSandcastleRunner } from "./runner.js";
+import { type RunSummary, type TicketRunSummary, type VerifyPhaseSummary, buildRunSummary } from "./run-summary.js";
+import { type SpecContext, type TicketNode, formatClosesFooter } from "./spec.js";
+
+export interface PipelineDeps {
+  readonly runner: AgentRunner;
+  readonly prepareBranch: (repo: string, branch: string, base: string, fresh: boolean) => Promise<PreparedBranch>;
+  readonly detectCompletedTickets: (repo: string, baseSha: string, nums: readonly number[]) => Promise<Set<number>>;
+  readonly getHeadSha: (repo: string) => Promise<string>;
+  readonly runGate: (repo: string, branch: string, preSha: string, cmd: string) => Promise<string | null>;
+  readonly execShell: (cmd: string, cwd: string) => Promise<ExecResult>;
+  readonly execCmd: (cmd: string, args: readonly string[], cwd: string) => Promise<ExecResult>;
+  readonly hasE2eScript: (repo: string) => boolean;
+  readonly pushBranch: (repo: string, branch: string, forceWithLease: boolean) => Promise<void>;
+  readonly getDiffStat: (repo: string, baseSha: string) => Promise<string>;
+  readonly getCommitsOnBranch: (repo: string, baseSha: string) => Promise<string>;
+  readonly log: (msg: string) => void;
+}
+
+function defaultHasE2eScript(repoPath: string): boolean {
+  const pkgPath = path.join(repoPath, "package.json");
+  if (!existsSync(pkgPath)) return false;
+  const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { scripts?: Record<string, unknown> };
+  return typeof parsed.scripts?.["test:e2e"] === "string" && parsed.scripts["test:e2e"].trim().length > 0;
+}
+
+function defaultDeps(config: CliConfig): PipelineDeps {
+  return {
+    runner: createSandcastleRunner({
+      cwd: config.repoPath, builderModel: config.builderModel, verifierModel: config.verifierModel,
+      idleTimeoutSeconds: config.idleTimeoutSeconds, allowWeb: config.allowWeb,
+      builderShellOnly: config.builderShellOnly, skillsDir: config.skillsDir,
+    }),
+    prepareBranch, detectCompletedTickets, runGate: runDeterministicGate, execShell, execCmd,
+    hasE2eScript: defaultHasE2eScript, pushBranch, getDiffStat, log: (msg) => console.log(msg),
+    getHeadSha: (repo) => mustExec("git", ["rev-parse", "HEAD"], repo),
+    getCommitsOnBranch: (repo, baseSha) => mustExec("git", ["log", "--oneline", `${baseSha}..HEAD`], repo),
+  };
+}
+
+async function runGateWithRetries(
+  config: CliConfig, deps: PipelineDeps, branch: string, preSha: string, session: BuilderSession,
+): Promise<{ session: BuilderSession; retries: number; error: string | null }> {
+  let cur = session;
+  for (let retries = 0; ; retries++) {
+    const err = await deps.runGate(config.repoPath, branch, preSha, config.verifyCommand);
+    if (err === null) return { session: cur, retries, error: null };
+    if (retries >= config.maxGateRetries) return { session: cur, retries, error: err };
+    deps.log(`Gate failed (retry ${retries + 1}/${config.maxGateRetries}); warm-resuming Builder...`);
+    cur = await deps.runner.resumeBuilder(cur, `${err}\n\nFix the gate failure, run \`${config.verifyCommand}\`, and commit cleanly on \`${branch}\`.`);
+  }
+}
+
+async function runBuildPhase(
+  config: CliConfig, spec: SpecContext, targetTickets: readonly TicketNode[], branch: string,
+  completed: ReadonlySet<number>, deps: PipelineDeps, summaries: TicketRunSummary[],
+): Promise<BuilderSession | null> {
+  let session: BuilderSession | null = null;
+  for (const ticket of targetTickets) {
+    if (ticket.state === "CLOSED" || completed.has(ticket.number)) {
+      summaries.push({ ticketNumber: ticket.number, title: ticket.title, status: "skipped", durationMs: 0, gateRetries: 0 });
+      continue;
+    }
+    const t0 = Date.now();
+    const preSha = await deps.getHeadSha(config.repoPath);
+    const prompt = loadPrompt("build-ticket", {
+      TICKET_NUMBER: String(ticket.number), TICKET_TITLE: ticket.title, TICKET_URL: ticket.url || "(offline)",
+      TICKET_BODY: ticket.body, SPEC_NUMBER: String(spec.specNumber), SPEC_TITLE: spec.specTitle,
+      SPEC_URL: spec.specUrl || "(offline)", SPEC_BODY: spec.specBody, INTEGRATION_BRANCH: branch,
+      BASE_BRANCH: config.baseBranch, VERIFY_COMMAND: config.verifyCommand, SKILLS_DIR: config.skillsDir,
+      SESSION_MODE_NOTE: session === null
+        ? "You are starting a fresh Builder session for the first remaining ticket."
+        : "You are resuming the warm Builder session for the next ticket in topological order.",
+    });
+    session = session === null
+      ? await deps.runner.startBuilder(`build-${ticket.number}`, prompt)
+      : await deps.runner.resumeBuilder(session, prompt);
+    const gate = await runGateWithRetries(config, deps, branch, preSha, session);
+    session = gate.session;
+    if (gate.error !== null) {
+      summaries.push({ ticketNumber: ticket.number, title: ticket.title, status: "failed", durationMs: Date.now() - t0, gateRetries: gate.retries });
+      throw new Error(`Ticket #${ticket.number} exhausted ${config.maxGateRetries} gate retries: ${gate.error}`);
+    }
+    summaries.push({ ticketNumber: ticket.number, title: ticket.title, status: "completed", durationMs: Date.now() - t0, gateRetries: gate.retries });
+  }
+  return session;
+}
+
+async function runVerifyPhase(
+  config: CliConfig, spec: SpecContext, branch: string, baseSha: string,
+  initialSession: BuilderSession | null, deps: PipelineDeps,
+): Promise<{ verifyPhase: VerifyPhaseSummary; error: string | null }> {
+  let session = initialSession;
+  const ticketsSummary = spec.tickets.map((t) => `### Ticket #${t.number}: ${t.title}\n${t.body}`).join("\n\n");
+  for (let round = 1; round <= config.maxVerifyRounds; round++) {
+    const [commits, diffStat] = await Promise.all([
+      deps.getCommitsOnBranch(config.repoPath, baseSha), deps.getDiffStat(config.repoPath, baseSha),
+    ]);
+    const verdict = await deps.runner.runVerifier(`verify-round-${round}`, loadPrompt("verify-integration", {
+      SPEC_NUMBER: String(spec.specNumber), SPEC_TITLE: spec.specTitle, SPEC_BODY: spec.specBody,
+      TICKETS_SUMMARY: ticketsSummary, INTEGRATION_BRANCH: branch, BASE_BRANCH: config.baseBranch,
+      COMMITS: commits, DIFF_STAT: diffStat, SKILLS_DIR: config.skillsDir,
+    }));
+    if (verdict.approved && verdict.issues.length === 0) {
+      return { verifyPhase: { rounds: round, approved: true, blockingIssuesRemaining: 0 }, error: null };
+    }
+    const issues = verdict.issues.length > 0 ? verdict.issues : [verdict.summary || "Verifier rejected without issues."];
+    if (round >= config.maxVerifyRounds) {
+      return {
+        verifyPhase: { rounds: round, approved: false, blockingIssuesRemaining: issues.length },
+        error: `Verify phase exhausted after ${round} round(s) with ${issues.length} blocking issue(s).`,
+      };
+    }
+    const preFixSha = await deps.getHeadSha(config.repoPath);
+    const fixPrompt = loadPrompt("fix-review", {
+      VERIFY_ROUND: String(round), MAX_VERIFY_ROUNDS: String(config.maxVerifyRounds),
+      INTEGRATION_BRANCH: branch, VERIFY_COMMAND: config.verifyCommand,
+      REVIEW_SUMMARY: verdict.summary, ISSUES_LIST: issues.map((i, idx) => `${idx + 1}. ${i}`).join("\n"),
+    });
+    session = session === null
+      ? await deps.runner.startBuilder(`fix-round-${round}`, fixPrompt)
+      : await deps.runner.resumeBuilder(session, fixPrompt);
+    const gate = await runGateWithRetries(config, deps, branch, preFixSha, session);
+    session = gate.session;
+    if (gate.error !== null) {
+      return { verifyPhase: { rounds: round, approved: false, blockingIssuesRemaining: issues.length }, error: `Fix round ${round} exhausted gate retries: ${gate.error}` };
+    }
+  }
+  return { verifyPhase: { rounds: config.maxVerifyRounds, approved: false, blockingIssuesRemaining: 1 }, error: "Verify phase failed." };
+}
+
+async function mustGh(deps: PipelineDeps, args: readonly string[], cwd: string): Promise<string> {
+  const res = await deps.execCmd("gh", args, cwd);
+  if (res.exitCode !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed:\n${res.stderr || res.stdout}`);
+  return res.stdout.trim();
+}
+
+async function ensurePrUrl(config: CliConfig, spec: SpecContext, branch: string, deps: PipelineDeps): Promise<string> {
+  const viewRes = await deps.execCmd("gh", ["pr", "view", branch, "--json", "url", "--jq", ".url"], config.repoPath);
+  const existing = viewRes.exitCode === 0 ? viewRes.stdout.trim() : "";
+  if (existing) return existing;
+  return mustGh(
+    deps,
+    ["pr", "create", "--draft", "--base", config.baseBranch, "--head", branch, "--title", `feat: ${spec.specTitle} (#${spec.specNumber})`, "--body", "WIP"],
+    config.repoPath,
+  );
+}
+
+async function runFinalizePhase(
+  config: CliConfig, spec: SpecContext, branch: string, baseSha: string,
+  completedTicketNums: readonly number[], deps: PipelineDeps,
+): Promise<string | null> {
+  const verifyRes = await deps.execShell(config.verifyCommand, config.repoPath);
+  if (verifyRes.exitCode !== 0) throw new Error(`Final verification \`${config.verifyCommand}\` failed:\n${verifyRes.stderr || verifyRes.stdout}`);
+  const summaryLines = [`- \`${config.verifyCommand}\`: PASS`];
+  if (deps.hasE2eScript(config.repoPath)) {
+    const e2eRes = await deps.execShell("pnpm test:e2e", config.repoPath);
+    if (e2eRes.exitCode !== 0) throw new Error(`Final E2E verification \`pnpm test:e2e\` failed:\n${e2eRes.stderr || e2eRes.stdout}`);
+    summaryLines.push("- `pnpm test:e2e`: PASS");
+  }
+  if (config.noPr || config.specFile !== null) return null;
+
+  await deps.pushBranch(config.repoPath, branch, config.fresh);
+  const prUrl = await ensurePrUrl(config, spec, branch, deps);
+  const [commits, diffStat] = await Promise.all([deps.getCommitsOnBranch(config.repoPath, baseSha), deps.getDiffStat(config.repoPath, baseSha)]);
+  const specComplete = config.ticketNumber === undefined || spec.isStandalone;
+  const body = await deps.runner.runPrBody("pr-body", loadPrompt("pr-body", {
+    INTEGRATION_BRANCH: branch, BASE_BRANCH: config.baseBranch, SCOPE_DESCRIPTION: specComplete ? "all tickets" : `ticket #${config.ticketNumber}`,
+    SPEC_NUMBER: String(spec.specNumber), SPEC_TITLE: spec.specTitle, SPEC_BODY: spec.specBody,
+    COMMITS: commits, DIFF_STAT: diffStat, VERIFICATION_SUMMARY: summaryLines.join("\n"),
+    VERIFY_COMMAND: config.verifyCommand, SKILLS_DIR: config.skillsDir,
+  }));
+  const footer = formatClosesFooter(spec.specNumber, completedTicketNums, specComplete);
+  await mustGh(deps, ["pr", "edit", prUrl, "--body", footer ? `${body.trim()}\n\n${footer}` : body.trim()], config.repoPath);
+  if (specComplete) await mustGh(deps, ["pr", "ready", prUrl], config.repoPath);
+  return prUrl;
+}
+
+export async function runPipeline(config: CliConfig, spec: SpecContext, overrides: Partial<PipelineDeps> = {}): Promise<RunSummary> {
+  const deps: PipelineDeps = { ...defaultDeps(config), ...overrides };
+  const startedAt = Date.now();
+  const tickets: TicketRunSummary[] = [];
+  let verifyPhase: VerifyPhaseSummary | null = null;
+  let prUrl: string | null = null;
+  let error: string | null = null;
+
+  try {
+    const targetTickets = config.ticketNumber !== undefined ? spec.tickets.filter((t) => t.number === config.ticketNumber) : spec.tickets;
+    if (targetTickets.length === 0) throw new Error(`Ticket #${config.ticketNumber} not found in Spec #${spec.specNumber}`);
+    const { branch, baseSha } = await deps.prepareBranch(config.repoPath, config.integrationBranch, config.baseBranch, config.fresh);
+    const completed = await deps.detectCompletedTickets(config.repoPath, baseSha, targetTickets.map((t) => t.number));
+    const session = await runBuildPhase(config, spec, targetTickets, branch, completed, deps, tickets);
+    const verify = await runVerifyPhase(config, spec, branch, baseSha, session, deps);
+    verifyPhase = verify.verifyPhase;
+    if (verify.error !== null) throw new Error(verify.error);
+    prUrl = await runFinalizePhase(config, spec, branch, baseSha, tickets.filter((t) => t.status === "completed").map((t) => t.ticketNumber), deps);
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+  }
+
+  return buildRunSummary({
+    spec: { number: spec.specNumber, title: spec.specTitle, url: spec.specUrl, repoSlug: spec.repoSlug, isStandalone: spec.isStandalone },
+    config: {
+      builderModel: config.builderModel, verifierModel: config.verifierModel, verifyCommand: config.verifyCommand,
+      allowWeb: config.allowWeb, maxVerifyRounds: config.maxVerifyRounds, maxGateRetries: config.maxGateRetries,
+    },
+    status: error === null ? "success" : "failed",
+    durationMs: Date.now() - startedAt,
+    error, prUrl, tickets, verifyPhase,
+  });
+}
