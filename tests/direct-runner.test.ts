@@ -17,6 +17,10 @@ import { finalizeIntegrationBranch, type FinalizationDeps } from "../src/finaliz
 import type { SpecContext, TicketNode } from "../src/github.js";
 import type { TicketRunSummary } from "../src/run-summary.js";
 import { PROMPTS_DIR } from "../src/sandbox.js";
+import {
+  finalizeDirectTicket,
+  type DirectFinalizationState,
+} from "../src/run-spec.js";
 
 const tempDirs: string[] = [];
 
@@ -459,5 +463,125 @@ describe("runDirectTicket", () => {
     expect(noPrDeps.syncAndPushDraftPr).not.toHaveBeenCalled();
     expect(noPrDeps.updatePrBodyWithEvidence).not.toHaveBeenCalled();
     expect(noPrDeps.markPrReady).not.toHaveBeenCalled();
+  });
+});
+
+
+function makeMultiTicketContext(): SpecContext {
+  return {
+    ...makeContext(),
+    isStandalone: false,
+    tickets: [
+      makeTicket(),
+      {
+        ...makeTicket(),
+        number: 23,
+        title: "Other ticket",
+        url: "https://github.com/example/repo/issues/23",
+      },
+    ],
+  };
+}
+
+function makeDirectFinalizationIo() {
+  return {
+    ensureDraftPr: vi.fn(async () => "https://github.com/example/repo/pull/22"),
+    generateAndApplyPrBody: vi.fn(async () => {}),
+    runHostFinalVerification: vi.fn(async () => ({
+      passed: true,
+      summary: "verify passed",
+    })),
+    markPrReady: vi.fn(async () => {}),
+    mustExec: vi.fn(async () => ""),
+  };
+}
+
+describe("finalizeDirectTicket", () => {
+  const prUrl = "https://github.com/example/repo/pull/22";
+
+  it("keeps the draft PR as draft for a partial --ticket direct run on a multi-ticket Spec", async () => {
+    const repoPath = makeTempDir();
+    const ctx = makeMultiTicketContext();
+    const ticket = ctx.tickets[0]!;
+    const config = makeConfig(repoPath);
+    const io = makeDirectFinalizationIo();
+    const finalIntegrationState: DirectFinalizationState = {
+      applicable: false,
+      rounds: 0,
+      approved: false,
+      verificationPassed: null,
+    };
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+
+    try {
+      await finalizeDirectTicket({
+        request: {
+          repoPath,
+          integrationBranch: config.integrationBranch,
+          ticket,
+          spec: ctx,
+          noPr: false,
+        },
+        config,
+        finalIntegrationState,
+        deps: io,
+      });
+
+      expect(io.ensureDraftPr).toHaveBeenCalledWith(
+        repoPath,
+        ctx,
+        config.integrationBranch,
+        [ticket.number],
+        false,
+      );
+      expect(io.markPrReady).not.toHaveBeenCalled();
+      expect(logSpy.mock.calls.flat().join("\n")).toContain("Draft PR stays draft");
+    } finally {
+      logSpy.mockRestore();
+    }
+
+    expect(finalIntegrationState).toEqual({
+      applicable: true,
+      rounds: 0,
+      approved: true,
+      verificationPassed: true,
+    });
+  });
+
+  it.each<[string, SpecContext]>([
+    ["standalone", makeContext()],
+    ["single-ticket Spec", { ...makeContext(), isStandalone: false }],
+  ])("marks the PR ready for a complete %s direct run", async (_label, ctx) => {
+    const repoPath = makeTempDir();
+    const ticket = ctx.tickets[0]!;
+    const config = makeConfig(repoPath);
+    const io = makeDirectFinalizationIo();
+
+    await finalizeDirectTicket({
+      request: {
+        repoPath,
+        integrationBranch: config.integrationBranch,
+        ticket,
+        spec: ctx,
+        noPr: false,
+      },
+      config,
+      finalIntegrationState: {
+        applicable: false,
+        rounds: 0,
+        approved: false,
+        verificationPassed: null,
+      },
+      deps: io,
+    });
+
+    expect(io.ensureDraftPr).toHaveBeenCalledWith(
+      repoPath,
+      ctx,
+      config.integrationBranch,
+      [ticket.number],
+      true,
+    );
+    expect(io.markPrReady).toHaveBeenCalledWith(repoPath, ctx.repoSlug, prUrl);
   });
 });
