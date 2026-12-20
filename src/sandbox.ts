@@ -6,30 +6,6 @@ import { opencode } from "@ai-hero/sandcastle";
 import { seatbelt } from "@ai-hero/sandcastle/sandboxes/seatbelt";
 import { shellQuote } from "./shell.js";
 
-const OPENCODE_CONFIG_CONTENT = JSON.stringify({
-  websearch: {
-    provider: "random",
-  },
-  permission: {
-    websearch: "allow",
-    webfetch: "allow",
-  },
-});
-
-const OPENCODE_NO_WEB_CONFIG_CONTENT = JSON.stringify({
-  permission: {
-    websearch: "deny",
-    webfetch: "deny",
-  },
-});
-
-const OPENCODE_SHELL_ONLY_CONFIG_CONTENT = JSON.stringify({
-  permission: {
-    "*": "deny",
-    shell: "allow",
-  },
-});
-
 export const SKILLS_DIR = path.join(homedir(), ".agents/skills");
 export const PROMPTS_DIR = path.resolve(import.meta.dirname, "..", "prompts");
 
@@ -39,7 +15,34 @@ export const PLAYWRIGHT_CACHE_DIR = path.join(homedir(), "Library/Caches/ms-play
 export interface CreateAgentOptions {
   readonly shellOnly?: boolean;
   readonly allowWeb?: boolean;
+  readonly disableSubagents?: boolean;
   readonly playwrightCacheDir?: string;
+}
+
+function buildOpenCodeConfigContent(options?: CreateAgentOptions): string {
+  const shellOnly = options?.shellOnly === true;
+  const allowWeb = options?.allowWeb !== false;
+  const disableSubagents = options?.disableSubagents === true;
+
+  const permission: Record<string, string> = {};
+  if (shellOnly) {
+    permission["*"] = "deny";
+    permission.shell = "allow";
+  }
+  if (allowWeb) {
+    permission.websearch = "allow";
+    permission.webfetch = "allow";
+  } else if (!shellOnly) {
+    permission.websearch = "deny";
+    permission.webfetch = "deny";
+  }
+  if (disableSubagents) {
+    permission.task = "deny";
+  }
+
+  return allowWeb
+    ? JSON.stringify({ websearch: { provider: "random" }, permission })
+    : JSON.stringify({ permission });
 }
 
 export function resolveXdgDataHome(env: NodeJS.ProcessEnv = process.env): string | null {
@@ -62,19 +65,15 @@ export function resolveXdgDataHomeMount(
 }
 
 export function buildAgentEnv(options?: CreateAgentOptions): Record<string, string> {
-  let opencodeConfig = OPENCODE_CONFIG_CONTENT;
-  if (options?.shellOnly) {
-    opencodeConfig = OPENCODE_SHELL_ONLY_CONFIG_CONTENT;
-  } else if (options?.allowWeb === false) {
-    opencodeConfig = OPENCODE_NO_WEB_CONFIG_CONTENT;
-  }
-
   const env: Record<string, string> = {
-    OPENCODE_CONFIG_CONTENT: opencodeConfig,
+    OPENCODE_CONFIG_CONTENT: buildOpenCodeConfigContent(options),
   };
   const xdgDataHome = resolveXdgDataHome();
   if (xdgDataHome !== null) {
     env.XDG_DATA_HOME = xdgDataHome;
+    env.XDG_CACHE_HOME = path.join(xdgDataHome, "cache");
+    env.npm_config_store_dir = path.join(xdgDataHome, "pnpm-store");
+    env.npm_config_cache = path.join(xdgDataHome, "npm-cache");
   }
   const cacheDir = options?.playwrightCacheDir ?? PLAYWRIGHT_CACHE_DIR;
   if (existsSync(cacheDir)) {
@@ -88,7 +87,7 @@ export function createAgent(model: string, options?: CreateAgentOptions) {
   // Do not use Sandcastle's `variant` option: it emits --variant, which the installed
   // `opencode run` CLI rejects (it expects provider/model#<effort> on --model).
   return opencode(model, {
-    extraArgs: ["--auto"],
+    extraArgs: ["--auto", "--standalone", "--archived"],
     env: buildAgentEnv(options),
   });
 }

@@ -498,7 +498,10 @@ async function main(): Promise<void> {
               run({
                 name: `spec-${ctx.specNumber}-final-fix-r${round}`,
                 cwd: config.repoPath,
-                agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+                agent: createAgent(config.builderModel, {
+                  shellOnly: config.builderShellOnly,
+                  allowWeb: config.allowWeb,
+                }),
                 sandbox: createSandbox(config.skillsDir),
                 hooks: createSandboxHooks(),
                 branchStrategy: { type: "head" },
