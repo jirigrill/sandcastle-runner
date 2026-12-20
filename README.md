@@ -163,7 +163,7 @@ pnpm run:spec -- --repo /path/to/repo --spec 15 --fast
 - `--config <path>` — explicit path to a `sandcastle.config.json` file
 - `--integration <branch>` — integration branch name (default: `integration/spec-<N>`)
 - `--verify-command <cmd>` — override `verifyCommand` (non-empty shell command executed via `sh -lc`)
-- `--no-web` — deny `websearch` and `webfetch` for Verifier sessions
+- `--no-web` — deny `websearch` and `webfetch` for Builder, Orchestrator, and Verifier sessions/subagents
 - `--fast` — set `fastVerify: true` (single `verifierModels[0]` review on small/clean ticket diffs; full consensus on large diffs and final integration review)
 - `--mode <auto|direct|subagents|worktrees>` / `--strict` — execute `direct`, `subagents`, or `worktrees` explicitly (`--strict` is an alias for `--mode worktrees`; `auto` routing is still planned and currently falls back to `worktrees`)
 - `--orchestrator <ModelSpec>` — override `orchestratorModel` for `subagents` mode (defaults to the resolved `builderModel`)

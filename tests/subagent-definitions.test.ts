@@ -6,7 +6,6 @@ import {
   buildSubagentDefinitions,
   buildVerifierAgentMarkdown,
   materializeSubagentDefinitions,
-  renderSubagentDefinitions,
 } from "../src/subagent-definitions.js";
 
 describe("subagent definitions", () => {
@@ -102,13 +101,6 @@ describe("subagent definitions", () => {
     expect(defs[0]?.content).toContain("model: opencode/builder");
     expect(defs[1]?.content).toContain("model: opencode/v1#high");
     expect(defs[2]?.content).toContain("model: opencode/v2#xhigh");
-    expect(renderSubagentDefinitions({
-      builderModel: "opencode/builder",
-      builderShellOnly: true,
-      allowWeb: true,
-      verifierModels: ["opencode/v1#high"],
-      skillsDir: "/skills",
-    })).toEqual(defs.slice(0, 2));
   });
 
   it("materializes definitions into an ephemeral 0700 temp directory and cleans it up on demand", () => {

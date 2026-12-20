@@ -143,6 +143,7 @@ export interface SubagentsFinalizeRequest {
   readonly integrationBranch: string;
   readonly spec: SpecContext;
   readonly noPr: boolean;
+  readonly allComplete: boolean;
 }
 
 export interface SubagentsRunnerDeps {
@@ -202,7 +203,20 @@ export interface RunSubagentsParams {
 }
 
 export async function runSubagentsSpec(params: RunSubagentsParams): Promise<void> {
-  const { config, ctx, deps, onTelemetry } = params;
+  const { config, ctx: specCtx, deps, onTelemetry } = params;
+  const selectedTicket =
+    config.ticketNumber !== undefined
+      ? specCtx.tickets.find((ticket) => ticket.number === config.ticketNumber)
+      : undefined;
+  if (config.ticketNumber !== undefined && selectedTicket === undefined) {
+    throw new Error(
+      `Ticket #${config.ticketNumber} is not a sub-issue of Spec #${specCtx.specNumber}.`,
+    );
+  }
+  const ctx =
+    selectedTicket !== undefined ? { ...specCtx, tickets: [selectedTicket] } : specCtx;
+  const allComplete =
+    selectedTicket === undefined || specCtx.isStandalone || specCtx.tickets.length === 1;
   const startedAt = Date.now();
   let status: "completed" | "failed" = "failed";
   let roundsExecuted = 0;
@@ -273,6 +287,7 @@ export async function runSubagentsSpec(params: RunSubagentsParams): Promise<void
           integrationBranch: config.integrationBranch,
           spec: ctx,
           noPr: config.noPr,
+          allComplete,
         });
         status = "completed";
         console.log(

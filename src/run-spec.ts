@@ -282,27 +282,38 @@ const defaultDirectFinalizationDeps: DirectFinalizationDeps = {
   mustExec,
 };
 
-export async function finalizeDirectTicket(params: {
-  readonly request: DirectFinalizeRequest;
+interface WarmSessionFinalizeRequest {
+  readonly repoPath: string;
+  readonly integrationBranch: string;
+  readonly spec: SpecContext;
+  readonly noPr: boolean;
+}
+
+async function finalizeWarmSessionPr(params: {
+  readonly request: WarmSessionFinalizeRequest;
   readonly config: CliConfig;
   readonly finalIntegrationState: DirectFinalizationState;
+  readonly ticketNumbers: readonly number[];
+  readonly allComplete: boolean;
+  readonly skipMessage: string;
   readonly deps?: Partial<DirectFinalizationDeps>;
-}): Promise<void> {
-  const { request, config, finalIntegrationState } = params;
+}): Promise<Awaited<ReturnType<typeof finalizeIntegrationBranch>>> {
+  const { request, config, finalIntegrationState, ticketNumbers, allComplete, skipMessage } =
+    params;
   const deps = { ...defaultDirectFinalizationDeps, ...params.deps };
-  const { ticket, spec: ctx } = request;
-  const allComplete = ctx.isStandalone || ctx.tickets.length === 1;
+  const ctx = request.spec;
   finalIntegrationState.applicable = true;
   finalIntegrationState.rounds = 0;
+
   const finalization = await deps.finalizeIntegrationBranch({
     isStandalone: true,
     noPr: request.noPr,
     deps: {
       runFinalReview: () => {
-        throw new Error("Direct mode skips finalIntegrationReview.");
+        throw new Error(skipMessage);
       },
       runFinalFix: () => {
-        throw new Error("Direct mode skips finalIntegrationReview.");
+        throw new Error(skipMessage);
       },
       getWorkingTreeStatus: () =>
         deps.mustExec("git", ["status", "--porcelain", "--", ":!.sandcastle"], request.repoPath),
@@ -327,7 +338,7 @@ export async function finalizeDirectTicket(params: {
           request.repoPath,
           ctx,
           request.integrationBranch,
-          [ticket.number],
+          ticketNumbers,
           allComplete,
         );
       },
@@ -338,7 +349,7 @@ export async function finalizeDirectTicket(params: {
           request.integrationBranch,
           ctx,
           prUrl,
-          [ticket.number],
+          ticketNumbers,
           allComplete,
           verificationSummary,
           config.skillsDir,
@@ -353,6 +364,27 @@ export async function finalizeDirectTicket(params: {
     },
   });
   finalIntegrationState.approved = finalization.approved;
+  return finalization;
+}
+
+export async function finalizeDirectTicket(params: {
+  readonly request: DirectFinalizeRequest;
+  readonly config: CliConfig;
+  readonly finalIntegrationState: DirectFinalizationState;
+  readonly deps?: Partial<DirectFinalizationDeps>;
+}): Promise<void> {
+  const { request, config, finalIntegrationState } = params;
+  const { ticket, spec: ctx } = request;
+  const allComplete = ctx.isStandalone || ctx.tickets.length === 1;
+  const finalization = await finalizeWarmSessionPr({
+    request,
+    config,
+    finalIntegrationState,
+    ticketNumbers: [ticket.number],
+    allComplete,
+    skipMessage: "Direct mode skips finalIntegrationReview.",
+    deps: params.deps,
+  });
   if (!config.noPr && finalization.prUrl !== null) {
     if (allComplete) {
       console.log(`\nTicket #${ticket.number} draft PR ready: ${finalization.prUrl}`);
@@ -375,74 +407,26 @@ export async function finalizeSubagentsSpec(params: {
   readonly deps?: Partial<DirectFinalizationDeps>;
 }): Promise<void> {
   const { request, config, finalIntegrationState } = params;
-  const deps = { ...defaultDirectFinalizationDeps, ...params.deps };
   const ctx = request.spec;
   const ticketNumbers = ctx.tickets.map((ticket) => ticket.number);
-  const allComplete = true;
-  finalIntegrationState.applicable = true;
-  finalIntegrationState.rounds = 0;
-
-  const finalization = await deps.finalizeIntegrationBranch({
-    isStandalone: true,
-    noPr: request.noPr,
-    deps: {
-      runFinalReview: () => {
-        throw new Error("Subagents mode skips finalIntegrationReview.");
-      },
-      runFinalFix: () => {
-        throw new Error("Subagents mode skips finalIntegrationReview.");
-      },
-      getWorkingTreeStatus: () =>
-        deps.mustExec("git", ["status", "--porcelain", "--", ":!.sandcastle"], request.repoPath),
-      runFinalVerification: async () => {
-        const outcome = await deps.runHostFinalVerification(
-          request.repoPath,
-          ctx.specNumber,
-          config.verifyCommand,
-        );
-        finalIntegrationState.verificationPassed = outcome.passed;
-        return outcome;
-      },
-      syncAndPushDraftPr: async () => {
-        if (!config.resumeTicket) {
-          await deps.mustExec(
-            "git",
-            ["push", "--force-with-lease", "origin", request.integrationBranch],
-            request.repoPath,
-          );
-        }
-        return deps.ensureDraftPr(
-          request.repoPath,
-          ctx,
-          request.integrationBranch,
-          ticketNumbers,
-          allComplete,
-        );
-      },
-      updatePrBodyWithEvidence: async (prUrl, verificationSummary) => {
-        await deps.generateAndApplyPrBody(
-          request.repoPath,
-          config.prModel,
-          request.integrationBranch,
-          ctx,
-          prUrl,
-          ticketNumbers,
-          allComplete,
-          verificationSummary,
-          config.skillsDir,
-          config.verifyCommand,
-          config.allowWeb,
-        );
-      },
-      markPrReady: (prUrl) =>
-        allComplete
-          ? deps.markPrReady(request.repoPath, ctx.repoSlug, prUrl)
-          : Promise.resolve(),
-    },
+  const allComplete = request.allComplete;
+  const finalization = await finalizeWarmSessionPr({
+    request,
+    config,
+    finalIntegrationState,
+    ticketNumbers,
+    allComplete,
+    skipMessage: "Subagents mode skips finalIntegrationReview.",
+    deps: params.deps,
   });
-  finalIntegrationState.approved = finalization.approved;
   if (!config.noPr && finalization.prUrl !== null) {
-    console.log(`\nSpec #${ctx.specNumber} complete! Draft PR ready: ${finalization.prUrl}`);
+    if (allComplete) {
+      console.log(`\nSpec #${ctx.specNumber} complete! Draft PR ready: ${finalization.prUrl}`);
+    } else {
+      console.log(
+        `\nTicket(s) ${ticketNumbers.map((number) => `#${number}`).join(", ")} complete! Draft PR stays draft: ${finalization.prUrl}`,
+      );
+    }
   } else {
     console.log(
       `\nSpec #${ctx.specNumber} complete!${config.noPr ? " (no-PR mode)" : ""}`,

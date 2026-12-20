@@ -1,3 +1,4 @@
+import fc from "fast-check";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -196,6 +197,98 @@ describe("topological ticket ordering", () => {
   });
 });
 
+const topoDagArb = fc
+  .integer({ min: 2, max: 10 })
+  .chain((count) =>
+    fc.tuple(
+      fc.constant(count),
+      fc.array(
+        fc.tuple(
+          fc.integer({ min: 1, max: count }),
+          fc.integer({ min: 1, max: count }),
+        ),
+        { minLength: 0, maxLength: count * 2 },
+      ),
+      fc.array(fc.integer({ min: 1, max: count }), { minLength: 1, maxLength: count }),
+    ),
+  )
+  .map(([count, rawEdges, extraBlockerTargets]) => {
+    const deps = Array.from({ length: count }, () => new Set<number>());
+    for (const [a, b] of rawEdges) {
+      if (a !== b) {
+        const hi = Math.max(a, b);
+        const lo = Math.min(a, b);
+        deps[hi - 1]!.add(lo);
+      }
+    }
+    deps[count - 1]!.add(count - 1);
+    extraBlockerTargets.forEach((target, idx) => {
+      deps[target - 1]!.add(count + 2 + idx);
+    });
+    return deps.map((blockers, idx) =>
+      makeTicket({
+        number: idx + 1,
+        title: `Ticket #${idx + 1}`,
+        body: `Body ${idx + 1}`,
+        url: `https://github.com/example/repo/issues/${idx + 1}`,
+        blockedBy: [...blockers].sort((x, y) => x - y),
+      }),
+    );
+  });
+
+describe("topological ticket ordering properties", () => {
+  it("returns a deterministic topological permutation for generated DAGs with out-of-graph blockers", () => {
+    fc.assert(
+      fc.property(topoDagArb, (tickets) => {
+        const ordered = sortTicketsTopologically(tickets);
+        expect(ordered).toHaveLength(tickets.length);
+        expect(ordered.map((ticket) => ticket.number).sort((a, b) => a - b)).toEqual(
+          tickets.map((ticket) => ticket.number),
+        );
+
+        const byNumber = new Map(tickets.map((ticket) => [ticket.number, ticket]));
+        const position = new Map(ordered.map((ticket, idx) => [ticket.number, idx]));
+        for (const ticket of tickets) {
+          for (const blocker of ticket.blockedBy) {
+            if (byNumber.has(blocker)) {
+              expect(position.get(blocker)!).toBeLessThan(position.get(ticket.number)!);
+            }
+          }
+        }
+
+        const second = sortTicketsTopologically(tickets);
+        expect(second.map((ticket) => ticket.number)).toEqual(
+          ordered.map((ticket) => ticket.number),
+        );
+
+        const block = formatTopologicalTicketBlock(tickets);
+        const headings = [...block.matchAll(/\*\*Ticket #(\d+)/g)].map((match) =>
+          Number(match[1]),
+        );
+        expect(headings).toEqual(ordered.map((ticket) => ticket.number));
+      }),
+      { numRuns: 50 },
+    );
+  });
+
+  it("rejects generated dependency cycles", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 2, max: 8 }), (count) => {
+        const tickets = Array.from({ length: count }, (_, idx) =>
+          makeTicket({
+            number: idx + 1,
+            title: `Cycle ticket #${idx + 1}`,
+            body: "cycle",
+            url: `https://github.com/example/repo/issues/${idx + 1}`,
+            blockedBy: [((idx + 1) % count) + 1],
+          }),
+        );
+        expect(() => sortTicketsTopologically(tickets)).toThrow(/cycle/i);
+      }),
+    );
+  });
+});
+
 describe("runSubagentsSpec", () => {
   it("runs one warm Orchestrator session on orchestratorModel with materialized subagents and completes all tickets", async () => {
     const repoPath = makeTempDir();
@@ -252,6 +345,7 @@ describe("runSubagentsSpec", () => {
       integrationBranch: "integration/custom",
       spec: ctx,
       noPr: false,
+      allComplete: true,
     });
     expect(cleanup).toHaveBeenCalledTimes(1);
     expect(telemetry.summaries).toHaveLength(2);
@@ -350,6 +444,34 @@ describe("runSubagentsSpec", () => {
     expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
+  it("narrows the prompt, telemetry, and finalize request to --ticket on a multi-ticket Spec", async () => {
+    const repoPath = makeTempDir();
+    const ctx = makeContext();
+    const selectedTicket = ctx.tickets[1]!;
+    const config = makeConfig(repoPath, { ticketNumber: selectedTicket.number });
+    const { deps } = makeRunnerDeps();
+    const telemetry = captureTelemetry();
+
+    await runSubagentsSpec({
+      config,
+      ctx,
+      deps,
+      onTelemetry: telemetry.onTelemetry,
+    });
+
+    const session = vi.mocked(deps.startSession).mock.calls[0]![0];
+    expect(session.promptArgs.TICKET_ORDER_BLOCK).toContain("Ticket #101");
+    expect(session.promptArgs.TICKET_ORDER_BLOCK).not.toContain("Ticket #100");
+    expect(telemetry.summaries.map((summary) => summary.ticketNumber)).toEqual([101]);
+    expect(deps.finalize).toHaveBeenCalledWith({
+      repoPath,
+      integrationBranch: config.integrationBranch,
+      spec: { ...ctx, tickets: [selectedTicket] },
+      noPr: false,
+      allComplete: false,
+    });
+  });
+
   it("passes --fresh (resumeTicket=false) through to branch preparation", async () => {
     const repoPath = makeTempDir();
     const config = makeConfig(repoPath, { resumeTicket: false });
@@ -400,6 +522,7 @@ describe("finalizeSubagentsSpec", () => {
         integrationBranch: config.integrationBranch,
         spec: ctx,
         noPr: false,
+        allComplete: true,
       },
       config,
       finalIntegrationState: state,
@@ -436,6 +559,7 @@ describe("finalizeSubagentsSpec", () => {
         integrationBranch: config.integrationBranch,
         spec: ctx,
         noPr: true,
+        allComplete: true,
       },
       config,
       finalIntegrationState: {
@@ -477,6 +601,7 @@ describe("finalizeSubagentsSpec", () => {
         integrationBranch: config.integrationBranch,
         spec: ctx,
         noPr: false,
+        allComplete: true,
       },
       config,
       finalIntegrationState: {
@@ -496,6 +621,55 @@ describe("finalizeSubagentsSpec", () => {
     expect(
       calls.indexOf(`mustExec:push --force-with-lease origin ${config.integrationBranch}`),
     ).toBeLessThan(calls.indexOf("ensureDraftPr"));
+  });
+
+  it("keeps the draft PR as draft and closes only the selected ticket when allComplete is false", async () => {
+    const repoPath = makeTempDir();
+    const ctx = makeContext();
+    const selectedTicket = ctx.tickets[1]!;
+    const selectedSpec = { ...ctx, tickets: [selectedTicket] };
+    const config = makeConfig(repoPath);
+    const io = makeFinalizationIo();
+
+    await finalizeSubagentsSpec({
+      request: {
+        repoPath,
+        integrationBranch: config.integrationBranch,
+        spec: selectedSpec,
+        noPr: false,
+        allComplete: false,
+      },
+      config,
+      finalIntegrationState: {
+        applicable: false,
+        rounds: 0,
+        approved: false,
+        verificationPassed: null,
+      },
+      deps: io,
+    });
+
+    expect(io.ensureDraftPr).toHaveBeenCalledWith(
+      repoPath,
+      selectedSpec,
+      config.integrationBranch,
+      [101],
+      false,
+    );
+    expect(io.generateAndApplyPrBody).toHaveBeenCalledWith(
+      repoPath,
+      config.prModel,
+      config.integrationBranch,
+      selectedSpec,
+      prUrl,
+      [101],
+      false,
+      "verify passed",
+      config.skillsDir,
+      config.verifyCommand,
+      config.allowWeb,
+    );
+    expect(io.markPrReady).not.toHaveBeenCalled();
   });
 
   it("uses finalizeIntegrationBranch without invoking the final review callbacks", async () => {

@@ -75,7 +75,6 @@ export interface RunnerDefaults {
   readonly mode: RunnerMode;
   readonly baseBranch: string;
   readonly builderModel: string;
-  readonly orchestratorModel?: string;
   readonly verifierModels: readonly string[];
   readonly prModel: string;
   readonly maxRounds: number;

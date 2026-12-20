@@ -153,10 +153,6 @@ export function buildSubagentDefinitions(
   return definitions;
 }
 
-export const generateBuilderAgentMarkdown = buildBuilderAgentMarkdown;
-export const generateVerifierAgentMarkdown = buildVerifierAgentMarkdown;
-export const generateSubagentDefinitions = buildSubagentDefinitions;
-export const renderSubagentDefinitions = buildSubagentDefinitions;
 
 const materializedDirs = new Set<string>();
 let exitHookRegistered = false;
