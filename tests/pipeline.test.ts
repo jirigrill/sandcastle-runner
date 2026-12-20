@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CliConfig } from "../src/cli.js";
 import { type PipelineDeps, runPipeline } from "../src/pipeline.js";
 import type { AgentRunner, BuilderSession, ReviewResult } from "../src/runner.js";
-import { runSpecCli } from "../src/run-spec.js";
+import { acquireCaffeinate, runSpecCli } from "../src/run-spec.js";
 import { RUN_SUMMARY_FILENAME, SANDCASTLE_LOGS_SUBDIR, writeRunSummary } from "../src/run-summary.js";
 import type { SpecContext, TicketNode } from "../src/spec.js";
 
@@ -366,16 +366,36 @@ describe("runSpecCli", () => {
       );
       const { deps, runner } = makeHarness();
       vi.mocked(runner.runVerifier).mockResolvedValue({ approved: false, summary: "No", issues: ["bug"] });
+      const release = vi.fn();
+      const acquireWakeLock = vi.fn(() => release);
 
       const failCode = await runSpecCli(["--repo", tmp, "--spec-file", specFile], {
         runPipelineFn: (cfg, spec) => runPipeline(cfg, spec, deps),
+        acquireWakeLock,
         log: () => {},
       });
       expect(failCode).toBe(1);
+      expect(acquireWakeLock).toHaveBeenCalledTimes(1);
+      expect(release).toHaveBeenCalledTimes(1);
       const disk = JSON.parse(readFileSync(path.join(tmp, SANDCASTLE_LOGS_SUBDIR, RUN_SUMMARY_FILENAME), "utf8"));
       expect(disk.status).toBe("failed");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  it("acquireCaffeinate spawns caffeinate -i -w <pid> on darwin and skips non-darwin", () => {
+    const fakeChild = { killed: false, on: vi.fn(), unref: vi.fn(), kill: vi.fn() };
+    const spawnFn = vi.fn(() => fakeChild) as unknown as Parameters<typeof acquireCaffeinate>[2];
+
+    const noop = acquireCaffeinate("linux", 1234, spawnFn);
+    noop();
+    expect(spawnFn).not.toHaveBeenCalled();
+
+    const release = acquireCaffeinate("darwin", 4321, spawnFn);
+    expect(spawnFn).toHaveBeenCalledWith("caffeinate", ["-i", "-w", "4321"], { stdio: "ignore" });
+    expect(fakeChild.unref).toHaveBeenCalledTimes(1);
+    release();
+    expect(fakeChild.kill).toHaveBeenCalledTimes(1);
   });
 });

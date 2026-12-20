@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { type CliConfig, parseCliArgs } from "./cli.js";
 import { type PipelineDeps, runPipeline } from "./pipeline.js";
@@ -8,7 +9,22 @@ export interface RunSpecDeps {
   readonly loadSpecFn?: typeof loadSpec;
   readonly runPipelineFn?: (config: CliConfig, spec: SpecContext, overrides?: Partial<PipelineDeps>) => Promise<RunSummary>;
   readonly writeSummaryFn?: typeof writeRunSummary;
+  readonly acquireWakeLock?: () => () => void;
   readonly log?: (msg: string) => void;
+}
+
+export function acquireCaffeinate(
+  platform: NodeJS.Platform = process.platform,
+  pid: number = process.pid,
+  spawnFn: typeof spawn = spawn,
+): () => void {
+  if (platform !== "darwin") return () => undefined;
+  const child = spawnFn("caffeinate", ["-i", "-w", String(pid)], { stdio: "ignore" });
+  child.on("error", () => undefined);
+  child.unref();
+  return () => {
+    if (!child.killed) child.kill();
+  };
 }
 
 function formatDryRunPlan(config: CliConfig, spec: SpecContext): string {
@@ -38,12 +54,17 @@ export async function runSpecCli(argv: readonly string[], deps: RunSpecDeps = {}
     return 0;
   }
 
-  const summary = await runPipelineFn(config, spec);
-  const summaryPath = writeSummaryFn(config.repoPath, summary);
-  log(`Run summary written to ${summaryPath} (status=${summary.status}).`);
-  if (summary.prUrl) log(`PR: ${summary.prUrl}`);
-  if (summary.error) console.error(`Run failed: ${summary.error}`);
-  return summary.status === "success" ? 0 : 1;
+  const releaseWakeLock = (deps.acquireWakeLock ?? acquireCaffeinate)();
+  try {
+    const summary = await runPipelineFn(config, spec);
+    const summaryPath = writeSummaryFn(config.repoPath, summary);
+    log(`Run summary written to ${summaryPath} (status=${summary.status}).`);
+    if (summary.prUrl) log(`PR: ${summary.prUrl}`);
+    if (summary.error) console.error(`Run failed: ${summary.error}`);
+    return summary.status === "success" ? 0 : 1;
+  } finally {
+    releaseWakeLock();
+  }
 }
 
 const isEntrypoint =
