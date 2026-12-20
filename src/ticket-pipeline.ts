@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { createWorktree } from "@ai-hero/sandcastle";
+import { createWorktree, type Sandbox, type SandboxRunResult } from "@ai-hero/sandcastle";
 import type { CliConfig } from "./cli.js";
 import { DEFAULT_VERIFY_COMMAND } from "./config.js";
 import type { SpecContext, TicketNode } from "./github.js";
@@ -14,10 +14,23 @@ import {
 } from "./sandbox.js";
 import { type AsyncMutex, execCmd, execShellCommand, isAheadOf, mustExec } from "./shell.js";
 import { SANDCASTLE_LOGS_SUBDIR } from "./verification-evidence.js";
-import { type ReviewResult, runConsensusReview } from "./verifier.js";
+import {
+  selectVerifierModels,
+  type DiffStats,
+  type ReviewResult,
+  runConsensusReview,
+} from "./verifier.js";
 
 export const MAX_GATE_FEEDBACK_CHARS = 8_000;
 export const DETERMINISTIC_GATE_LOG_FILENAME = "deterministic-gate-failure.log";
+
+export interface TicketPipelineDeps {
+  readonly createWorktree?: typeof createWorktree;
+  readonly createSandboxProvider?: typeof createSandbox;
+  readonly createSandboxHooks?: typeof createSandboxHooks;
+  readonly createAgent?: typeof createAgent;
+  readonly runConsensusReview?: typeof runConsensusReview;
+}
 
 export function formatGateCommandFailure(
   command: string,
@@ -133,6 +146,36 @@ async function changedFilesBetween(
     .filter((line) => line.length > 0);
 }
 
+export async function readTicketDiffStats(
+  repoPath: string,
+  baseRef: string,
+  headRef = "HEAD",
+): Promise<DiffStats | null> {
+  const res = await execCmd("git", ["diff", "--numstat", `${baseRef}..${headRef}`], repoPath);
+  if (res.exitCode !== 0) {
+    return null;
+  }
+  let changedLines = 0;
+  let changedFiles = 0;
+  for (const rawLine of res.stdout.split("\n")) {
+    if (rawLine.trim().length === 0) {
+      continue;
+    }
+    const [addedRaw, deletedRaw] = rawLine.split("\t");
+    if (addedRaw === undefined || deletedRaw === undefined) {
+      return null;
+    }
+    changedFiles++;
+    const added = addedRaw === "-" ? 0 : Number(addedRaw);
+    const deleted = deletedRaw === "-" ? 0 : Number(deletedRaw);
+    if (!Number.isFinite(added) || !Number.isFinite(deleted)) {
+      return null;
+    }
+    changedLines += added + deleted;
+  }
+  return { changedLines, changedFiles };
+}
+
 export async function runTicketPipeline(
   config: CliConfig,
   ctx: SpecContext,
@@ -140,9 +183,15 @@ export async function runTicketPipeline(
   hostRepoMutex: AsyncMutex,
   onMerged: () => Promise<void>,
   onTelemetry?: (summary: TicketRunSummary) => void,
+  deps?: TicketPipelineDeps,
 ): Promise<void> {
   const startedAt = Date.now();
   const branch = `ticket/${ticket.number}`;
+  const createWorktreeFn = deps?.createWorktree ?? createWorktree;
+  const createSandboxProvider = deps?.createSandboxProvider ?? createSandbox;
+  const createSandboxHooksFn = deps?.createSandboxHooks ?? createSandboxHooks;
+  const createAgentFn = deps?.createAgent ?? createAgent;
+  const runConsensusReviewFn = deps?.runConsensusReview ?? runConsensusReview;
   let status: "merged" | "failed" = "failed";
   let roundsExecuted = 0;
   let deterministicGateFailures = 0;
@@ -158,7 +207,7 @@ export async function runTicketPipeline(
       const copyToWorktree = existsSync(path.join(config.repoPath, "node_modules"))
         ? ["node_modules"]
         : undefined;
-      const worktree = await createWorktree({
+      const worktree = await createWorktreeFn({
         cwd: config.repoPath,
         branchStrategy: { type: "branch", branch },
         copyToWorktree,
@@ -176,47 +225,61 @@ export async function runTicketPipeline(
       return { wt: worktree, baseSha: sha };
     });
 
+    let sandbox: Sandbox | undefined;
     try {
+      const activeSandbox = await wt.createSandbox({
+        sandbox: createSandboxProvider(config.skillsDir),
+        hooks: createSandboxHooksFn(),
+      });
+      sandbox = activeSandbox;
+
+      let activeBuilderResult: SandboxRunResult | undefined;
       let feedback: string | null = null;
       let approved = false;
 
       for (let round = 1; round <= config.maxRounds; round++) {
         roundsExecuted = round;
-        console.log(
-          `[ticket #${ticket.number}] Round ${round}/${config.maxRounds} — Builder (${config.builderModel})`,
-        );
-
         const feedbackBlock = buildFeedbackBlock(round, feedback);
-
-        await withTransientRetry(
-          () =>
-            wt.run({
-              name: `t${ticket.number}-build-r${round}`,
-              agent: createAgent(config.builderModel, {
-                shellOnly: config.builderShellOnly,
-                allowWeb: config.allowWeb,
-              }),
-              sandbox: createSandbox(config.skillsDir),
-              hooks: createSandboxHooks(),
-              maxIterations: config.builderMaxIterations,
-              idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
-              promptFile: path.join(PROMPTS_DIR, "implement-prompt.md"),
-              promptArgs: {
-                TASK_ID: String(ticket.number),
-                ISSUE_TITLE: ticket.title,
-                SPEC_NUMBER: String(ctx.specNumber),
-                SPEC_TITLE: ctx.specTitle,
-                SPEC_URL: ctx.specUrl,
-                ISSUE_URL: ticket.url,
-                ISSUE_BODY: ticket.body,
-                SPEC_BODY: ctx.specBody,
-                FEEDBACK_BLOCK: feedbackBlock,
-                SKILLS_DIR: config.skillsDir,
-                VERIFY_COMMAND: config.verifyCommand,
-              },
-            }),
-          { label: `ticket #${ticket.number} builder r${round}` },
+        const canResumeWarm = round >= 2 && activeBuilderResult?.resume !== undefined;
+        console.log(
+          `[ticket #${ticket.number}] Round ${round}/${config.maxRounds} — Builder (${config.builderModel})${canResumeWarm ? " (warm resume)" : ""}`,
         );
+
+        if (canResumeWarm) {
+          const resume = activeBuilderResult!.resume!;
+          activeBuilderResult = await withTransientRetry(
+            () => resume(feedbackBlock),
+            { label: `ticket #${ticket.number} builder r${round}` },
+          );
+        } else {
+          activeBuilderResult = await withTransientRetry(
+            () =>
+              activeSandbox.run({
+                name: `t${ticket.number}-build-r${round}`,
+                agent: createAgentFn(config.builderModel, {
+                  shellOnly: config.builderShellOnly,
+                  allowWeb: config.allowWeb,
+                }),
+                maxIterations: config.builderMaxIterations,
+                idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
+                promptFile: path.join(PROMPTS_DIR, "implement-prompt.md"),
+                promptArgs: {
+                  TASK_ID: String(ticket.number),
+                  ISSUE_TITLE: ticket.title,
+                  SPEC_NUMBER: String(ctx.specNumber),
+                  SPEC_TITLE: ctx.specTitle,
+                  SPEC_URL: ctx.specUrl,
+                  ISSUE_URL: ticket.url,
+                  ISSUE_BODY: ticket.body,
+                  SPEC_BODY: ctx.specBody,
+                  FEEDBACK_BLOCK: feedbackBlock,
+                  SKILLS_DIR: config.skillsDir,
+                  VERIFY_COMMAND: config.verifyCommand,
+                },
+              }),
+            { label: `ticket #${ticket.number} builder r${round}` },
+          );
+        }
 
         const gateFailure = await runDeterministicGates(
           wt.worktreePath,
@@ -233,15 +296,22 @@ export async function runTicketPipeline(
           continue;
         }
 
+        const verifierModels = selectVerifierModels({
+          verifierModels: config.verifierModels,
+          fastVerify: config.fastVerify,
+          diffStats: await readTicketDiffStats(wt.worktreePath, baseSha),
+          hadDeterministicGateFailure: deterministicGateFailures > 0,
+        });
+
         console.log(
-          `[ticket #${ticket.number}] Round ${round}/${config.maxRounds} — Verifiers (${config.verifierModels.join(", ")})`,
+          `[ticket #${ticket.number}] Round ${round}/${config.maxRounds} — Verifiers (${verifierModels.join(", ")})`,
         );
-        const verdict: ReviewResult = await runConsensusReview({
+        const verdict: ReviewResult = await runConsensusReviewFn({
           runPrefix: `t${ticket.number}-verify-r${round}`,
           logPrefix: `[ticket #${ticket.number}]`,
           reviewSubject: `ticket #${ticket.number} (${ticket.title}) in Spec #${ctx.specNumber}`,
           cwd: wt.worktreePath,
-          verifierModels: config.verifierModels,
+          verifierModels,
           promptFile: path.join(PROMPTS_DIR, "review-prompt.md"),
           idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
           skillsDir: config.skillsDir,
@@ -301,14 +371,12 @@ export async function runTicketPipeline(
           console.log(`[ticket #${ticket.number}] Resolving merge conflict...`);
           await withTransientRetry(
             () =>
-              wt.run({
+              activeSandbox.run({
                 name: `t${ticket.number}-merge-fix`,
-                agent: createAgent(config.builderModel, {
+                agent: createAgentFn(config.builderModel, {
                   shellOnly: config.builderShellOnly,
                   allowWeb: config.allowWeb,
                 }),
-                sandbox: createSandbox(config.skillsDir),
-                hooks: createSandboxHooks(),
                 maxIterations: 3,
                 idleTimeoutSeconds: config.verifierIdleTimeoutSeconds,
                 promptFile: path.join(PROMPTS_DIR, "merge-prompt.md"),
@@ -358,6 +426,9 @@ export async function runTicketPipeline(
 
       status = "merged";
     } finally {
+      if (sandbox !== undefined) {
+        await sandbox.close();
+      }
       await wt.close();
     }
   } finally {

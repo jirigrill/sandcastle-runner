@@ -422,6 +422,26 @@ describe("config & CLI parsing", () => {
     expect(cfg.allowWeb).toBe(false);
   });
 
+  it("defaults fastVerify to false and loads/overrides it via config and --fast", () => {
+    const repo = makeTempRepo();
+    const defaultCfg = parseCliArgs(["--repo", repo, "--spec", "15"]);
+    expect(defaultCfg.fastVerify).toBe(false);
+
+    const repoCfg = path.join(repo, "sandcastle.config.json");
+    writeFileSync(repoCfg, JSON.stringify({ fastVerify: true }));
+    const fromRepo = parseCliArgs(["--repo", repo, "--spec", "15"]);
+    expect(fromRepo.fastVerify).toBe(true);
+
+    writeFileSync(repoCfg, JSON.stringify({ fastVerify: false }));
+    const overridden = parseCliArgs(["--repo", repo, "--spec", "15", "--fast"]);
+    expect(overridden.fastVerify).toBe(true);
+
+    writeFileSync(path.join(repo, "bad-fast.json"), JSON.stringify({ fastVerify: "yes" }));
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "15", "--config", path.join(repo, "bad-fast.json")]),
+    ).toThrow(/Invalid config[\s\S]*fastVerify/);
+  });
+
   it("rejects empty or whitespace-only verifyCommand in config and CLI", () => {
     const repo = makeTempRepo();
     const badCfg = path.join(repo, "bad-verify.json");
