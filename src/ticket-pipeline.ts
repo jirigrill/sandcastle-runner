@@ -82,7 +82,7 @@ export async function runDeterministicGates(
   baseSha: string,
   verifyCommand: string = DEFAULT_VERIFY_COMMAND,
 ): Promise<string | null> {
-  const dirty = await mustExec("git", ["status", "--porcelain"], worktreePath);
+  const dirty = await mustExec("git", ["status", "--porcelain", "--", ":!.sandcastle"], worktreePath);
   if (dirty.length > 0) {
     return `Working tree is not clean. Commit all changes cleanly on \`${branch}\` before finishing:\n\`\`\`\n${dirty}\n\`\`\``;
   }
@@ -192,7 +192,10 @@ export async function runTicketPipeline(
           () =>
             wt.run({
               name: `t${ticket.number}-build-r${round}`,
-              agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+              agent: createAgent(config.builderModel, {
+                shellOnly: config.builderShellOnly,
+                allowWeb: config.allowWeb,
+              }),
               sandbox: createSandbox(config.skillsDir),
               hooks: createSandboxHooks(),
               maxIterations: config.builderMaxIterations,
@@ -300,7 +303,10 @@ export async function runTicketPipeline(
             () =>
               wt.run({
                 name: `t${ticket.number}-merge-fix`,
-                agent: createAgent(config.builderModel, { shellOnly: config.builderShellOnly }),
+                agent: createAgent(config.builderModel, {
+                  shellOnly: config.builderShellOnly,
+                  allowWeb: config.allowWeb,
+                }),
                 sandbox: createSandbox(config.skillsDir),
                 hooks: createSandboxHooks(),
                 maxIterations: 3,

@@ -53,9 +53,16 @@ describe("pipeline & verifier contracts", () => {
 
   it("buildAgentEnv restricts shellOnly Builders while granting Verifiers web tools", () => {
     const shellEnv = JSON.parse(buildAgentEnv({ shellOnly: true }).OPENCODE_CONFIG_CONTENT!);
-    expect(shellEnv.permission).toEqual({ "*": "deny", shell: "allow" });
+    expect(shellEnv.websearch).toEqual({ provider: "random" });
+    expect(shellEnv.permission).toEqual({
+      "*": "deny",
+      shell: "allow",
+      websearch: "allow",
+      webfetch: "allow",
+    });
 
     const verifierEnv = JSON.parse(buildAgentEnv({ shellOnly: false }).OPENCODE_CONFIG_CONTENT!);
+    expect(verifierEnv.websearch).toEqual({ provider: "random" });
     expect(verifierEnv.permission).toEqual({ websearch: "allow", webfetch: "allow" });
   });
 
@@ -69,6 +76,18 @@ describe("pipeline & verifier contracts", () => {
 
     expect(command).toMatch(/--model\s+['"]?opencode-go\/deepseek-v4\.1-flash#high['"]?/);
     expect(command).not.toContain("--variant");
+  });
+
+  it("createAgent passes headless isolation flags --auto --standalone --archived", () => {
+    const agent = createAgent("opencode-go/deepseek-v4.1-flash#high");
+    const { command } = agent.buildPrintCommand({
+      prompt: "inspect",
+      dangerouslySkipPermissions: true,
+    });
+
+    for (const flag of ["--auto", "--standalone", "--archived"]) {
+      expect(command).toMatch(new RegExp(`(?:^|\\s)['"]?${flag}['"]?(?:\\s|$)`));
+    }
   });
 });
 
@@ -91,6 +110,104 @@ describe("ticket #16 sandbox environment", () => {
     );
     expect(shellOnly.websearch).toBeUndefined();
     expect(shellOnly.permission).toEqual({ "*": "deny", shell: "allow" });
+
+    const shellOnlyWeb = JSON.parse(
+      buildAgentEnv({ shellOnly: true, allowWeb: true }).OPENCODE_CONFIG_CONTENT!,
+    );
+    expect(shellOnlyWeb.websearch).toEqual({ provider: "random" });
+    expect(shellOnlyWeb.permission).toEqual({
+      "*": "deny",
+      shell: "allow",
+      websearch: "allow",
+      webfetch: "allow",
+    });
+  });
+
+  it("emits the exact permission matrix for every shellOnly x allowWeb x disableSubagents combination", () => {
+    const matrix = [
+      {
+        shellOnly: false,
+        allowWeb: true,
+        disableSubagents: false,
+        websearch: { provider: "random" },
+        permission: { websearch: "allow", webfetch: "allow" },
+      },
+      {
+        shellOnly: false,
+        allowWeb: false,
+        disableSubagents: false,
+        websearch: undefined,
+        permission: { websearch: "deny", webfetch: "deny" },
+      },
+      {
+        shellOnly: false,
+        allowWeb: true,
+        disableSubagents: true,
+        websearch: { provider: "random" },
+        permission: { websearch: "allow", webfetch: "allow", task: "deny" },
+      },
+      {
+        shellOnly: false,
+        allowWeb: false,
+        disableSubagents: true,
+        websearch: undefined,
+        permission: { websearch: "deny", webfetch: "deny", task: "deny" },
+      },
+      {
+        shellOnly: true,
+        allowWeb: true,
+        disableSubagents: false,
+        websearch: { provider: "random" },
+        permission: {
+          "*": "deny",
+          shell: "allow",
+          websearch: "allow",
+          webfetch: "allow",
+        },
+      },
+      {
+        shellOnly: true,
+        allowWeb: false,
+        disableSubagents: false,
+        websearch: undefined,
+        permission: { "*": "deny", shell: "allow" },
+      },
+      {
+        shellOnly: true,
+        allowWeb: true,
+        disableSubagents: true,
+        websearch: { provider: "random" },
+        permission: {
+          "*": "deny",
+          shell: "allow",
+          websearch: "allow",
+          webfetch: "allow",
+          task: "deny",
+        },
+      },
+      {
+        shellOnly: true,
+        allowWeb: false,
+        disableSubagents: true,
+        websearch: undefined,
+        permission: { "*": "deny", shell: "allow", task: "deny" },
+      },
+    ] as const;
+
+    const seen = new Set<string>();
+    for (const row of matrix) {
+      seen.add(`${row.shellOnly}-${row.allowWeb}-${row.disableSubagents}`);
+      const parsed = JSON.parse(
+        buildAgentEnv({
+          shellOnly: row.shellOnly,
+          allowWeb: row.allowWeb,
+          disableSubagents: row.disableSubagents,
+        }).OPENCODE_CONFIG_CONTENT!,
+      );
+      expect(parsed.websearch).toEqual(row.websearch);
+      expect(parsed.permission).toEqual(row.permission);
+    }
+    expect(seen.size).toBe(8);
   });
 
   it("forwards XDG_DATA_HOME into agent env and sandbox mounts only when set", async () => {
@@ -98,16 +215,28 @@ describe("ticket #16 sandbox environment", () => {
     const tempDir = mkdtempSync(path.join(tmpdir(), "sandcastle-xdg-"));
     try {
       delete process.env.XDG_DATA_HOME;
-      expect(buildAgentEnv()).not.toHaveProperty("XDG_DATA_HOME");
+      const unsetEnv = buildAgentEnv();
+      expect(unsetEnv).not.toHaveProperty("XDG_DATA_HOME");
+      expect(unsetEnv).not.toHaveProperty("XDG_CACHE_HOME");
+      expect(unsetEnv).not.toHaveProperty("npm_config_store_dir");
+      expect(unsetEnv).not.toHaveProperty("npm_config_cache");
       expect(resolveXdgDataHomeMount()).toBeNull();
 
       process.env.XDG_DATA_HOME = "";
-      expect(buildAgentEnv()).not.toHaveProperty("XDG_DATA_HOME");
+      const emptyEnv = buildAgentEnv();
+      expect(emptyEnv).not.toHaveProperty("XDG_DATA_HOME");
+      expect(emptyEnv).not.toHaveProperty("XDG_CACHE_HOME");
+      expect(emptyEnv).not.toHaveProperty("npm_config_store_dir");
+      expect(emptyEnv).not.toHaveProperty("npm_config_cache");
       expect(resolveXdgDataHomeMount()).toBeNull();
 
       const xdgPath = path.join(tempDir, "nested", "xdg");
       process.env.XDG_DATA_HOME = xdgPath;
-      expect(buildAgentEnv().XDG_DATA_HOME).toBe(xdgPath);
+      const withXdg = buildAgentEnv();
+      expect(withXdg.XDG_DATA_HOME).toBe(xdgPath);
+      expect(withXdg.XDG_CACHE_HOME).toBe(path.join(xdgPath, "cache"));
+      expect(withXdg.npm_config_store_dir).toBe(path.join(xdgPath, "pnpm-store"));
+      expect(withXdg.npm_config_cache).toBe(path.join(xdgPath, "npm-cache"));
 
       const mount = resolveXdgDataHomeMount();
       expect(mount).toEqual({ hostPath: xdgPath, sandboxPath: xdgPath });

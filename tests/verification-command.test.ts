@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -77,6 +77,23 @@ describe("configurable verify command execution", () => {
     expect(result).toContain("custom-failure-output");
     expect(result).toContain("printf 'custom-failure-output'; exit 7");
     expect(result).not.toContain("`pnpm verify`");
+  });
+
+  it("excludes .sandcastle/ from DeterministicGate cleanliness checks while failing on other untracked files", async () => {
+    const { repo, baseSha } = makeGitRepoWithCommit();
+    addCommit(repo, { "feature.txt": "new feature\n" });
+    mkdirSync(path.join(repo, ".sandcastle", "logs"), { recursive: true });
+    writeFileSync(path.join(repo, ".sandcastle", "logs", "ticket-1.log"), "runtime log\n");
+
+    await expect(
+      runDeterministicGates(repo, "ticket/1", baseSha, "true"),
+    ).resolves.toBeNull();
+
+    writeFileSync(path.join(repo, "stray.txt"), "untracked\n");
+    const dirty = await runDeterministicGates(repo, "ticket/1", baseSha, "true");
+    expect(dirty).toContain("Working tree is not clean");
+    expect(dirty).toContain("stray.txt");
+    expect(dirty).not.toContain(".sandcastle");
   });
 
   it("only runs pnpm install when pnpm-lock.yaml changed, not on package.json-only changes", async () => {
