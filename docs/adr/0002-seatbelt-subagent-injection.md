@@ -14,5 +14,5 @@ In `subagents` mode, OpenCode needs custom `builder.md` and `verifier-N.md` agen
 ## Consequences
 
 - Zero files are ever written into the target git repository.
-- Verified on throwaway branch `prototype/seatbelt-resume-and-subagents` (`342bd4e`): `opencode run --auto --standalone --archived` discovered both `builder.md` and `verifier-1.md` from `"$HOME/.config/opencode/agents/"`, stripped `edit` completely from `verifier-1`'s tool list, and left `.opencode/` absent from `git status`.
+- Verified empirically on macOS Seatbelt with `opencode-go/claude-haiku-5-5`: `opencode run --auto --standalone --archived` discovered both `builder.md` and `verifier-1.md` from `"$HOME/.config/opencode/agents/"`, stripped `edit` completely from `verifier-1`'s tool list, and left `.opencode/` absent from `git status`.
 - Note: `branchStrategy: { type: "head" }` writes `.sandcastle/logs/<branch>.log` inside the target repo, so `DeterministicGate` cleanliness checks must exclude `.sandcastle/` (e.g., `git status --porcelain -- ':!.sandcastle'`).
