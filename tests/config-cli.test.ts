@@ -9,6 +9,7 @@ import {
   ModelSpecSchema,
   RUNNER_ROOT,
   expandHomePath,
+  resolveExecutionMode,
 } from "../src/config.js";
 import { REQUIRED_SKILLS, formatMissingSkillsWarning } from "../src/run-spec.js";
 
@@ -522,5 +523,66 @@ describe("config & CLI parsing", () => {
     expect(() =>
       parseCliArgs(["--repo", repo, "--spec-file", badPath]),
     ).toThrow(/duplicate ticket number/i);
+  });
+});
+
+describe("execution mode config & CLI", () => {
+  it("defaults to worktrees and honors CLI > config > default precedence for --mode and --strict", () => {
+    const repo = makeTempRepo();
+    const emptyCfg = path.join(repo, "empty.json");
+    writeFileSync(emptyCfg, "{}");
+
+    const defaults = parseCliArgs(["--repo", repo, "--spec", "15", "--config", emptyCfg]);
+    expect(defaults.mode).toBe("worktrees");
+
+    const cliDirect = parseCliArgs(["--repo", repo, "--spec", "15", "--mode", "direct"]);
+    expect(cliDirect.mode).toBe("direct");
+
+    writeFileSync(
+      path.join(repo, "sandcastle.config.json"),
+      JSON.stringify({ mode: "direct" }),
+    );
+    const fromConfig = parseCliArgs(["--repo", repo, "--spec", "15"]);
+    expect(fromConfig.mode).toBe("direct");
+
+    const cliOverride = parseCliArgs(["--repo", repo, "--spec", "15", "--mode", "subagents"]);
+    expect(cliOverride.mode).toBe("subagents");
+
+    const strictOverride = parseCliArgs(["--repo", repo, "--spec", "15", "--strict"]);
+    expect(strictOverride.mode).toBe("worktrees");
+
+    expect(
+      parseCliArgs(["--repo", repo, "--spec", "15", "--mode", "auto"]).mode,
+    ).toBe("auto");
+  });
+
+  it("rejects invalid mode values in config files and CLI flags and conflicting --mode/--strict", () => {
+    const repo = makeTempRepo();
+    const badCfg = path.join(repo, "bad-mode.json");
+    writeFileSync(badCfg, JSON.stringify({ mode: "turbo" }));
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "15", "--config", badCfg]),
+    ).toThrow(/Invalid config[\s\S]*mode/i);
+
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "15", "--mode", "turbo"]),
+    ).toThrow(/--mode/);
+
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "15", "--mode", "direct", "--strict"]),
+    ).toThrow(/--strict/);
+  });
+
+  it("resolves execution mode summaries while keeping worktrees as the direct-less fallback", () => {
+    expect(resolveExecutionMode("direct")).toEqual({
+      executionMode: "direct",
+      modeReason: "configured mode: direct",
+    });
+    expect(resolveExecutionMode("worktrees")).toEqual({
+      executionMode: "worktrees",
+      modeReason: "configured mode: worktrees",
+    });
+    expect(resolveExecutionMode("auto").executionMode).toBe("worktrees");
+    expect(resolveExecutionMode("subagents").executionMode).toBe("worktrees");
   });
 });

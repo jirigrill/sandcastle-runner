@@ -92,6 +92,7 @@ function makeConfig(repo: string, overrides: Partial<CliConfig> = {}): CliConfig
     specNumber: 42,
     specFile: null,
     ticketNumber: undefined,
+    mode: "worktrees",
     baseBranch: "main",
     integrationBranch: "integration/spec-42",
     builderModel: "opencode/builder",

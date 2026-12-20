@@ -3,7 +3,13 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
-import { parseCliArgs } from "./cli.js";
+import { parseCliArgs, type CliConfig } from "./cli.js";
+import { resolveExecutionMode } from "./config.js";
+import {
+  createDirectRunnerDeps,
+  runDirectTicket,
+  type DirectFinalizeRequest,
+} from "./direct-runner.js";
 import { withTransientRetry } from "./retry.js";
 import {
   DEFAULT_MAX_FINAL_REVIEW_ROUNDS,
@@ -246,9 +252,121 @@ async function prepareIntegrationBranch(
   }
 }
 
+export interface DirectFinalizationState {
+  applicable: boolean;
+  rounds: number;
+  approved: boolean;
+  verificationPassed: boolean | null;
+}
+
+export interface DirectFinalizationDeps {
+  readonly finalizeIntegrationBranch: typeof finalizeIntegrationBranch;
+  readonly ensureDraftPr: typeof ensureDraftPr;
+  readonly generateAndApplyPrBody: typeof generateAndApplyPrBody;
+  readonly runHostFinalVerification: typeof runHostFinalVerification;
+  readonly markPrReady: typeof markPrReady;
+  readonly mustExec: typeof mustExec;
+}
+
+const defaultDirectFinalizationDeps: DirectFinalizationDeps = {
+  finalizeIntegrationBranch,
+  ensureDraftPr,
+  generateAndApplyPrBody,
+  runHostFinalVerification,
+  markPrReady,
+  mustExec,
+};
+
+export async function finalizeDirectTicket(params: {
+  readonly request: DirectFinalizeRequest;
+  readonly config: CliConfig;
+  readonly finalIntegrationState: DirectFinalizationState;
+  readonly deps?: Partial<DirectFinalizationDeps>;
+}): Promise<void> {
+  const { request, config, finalIntegrationState } = params;
+  const deps = { ...defaultDirectFinalizationDeps, ...params.deps };
+  const { ticket, spec: ctx } = request;
+  const allComplete = ctx.isStandalone || ctx.tickets.length === 1;
+  finalIntegrationState.applicable = true;
+  finalIntegrationState.rounds = 0;
+  const finalization = await deps.finalizeIntegrationBranch({
+    isStandalone: true,
+    noPr: request.noPr,
+    deps: {
+      runFinalReview: () => {
+        throw new Error("Direct mode skips finalIntegrationReview.");
+      },
+      runFinalFix: () => {
+        throw new Error("Direct mode skips finalIntegrationReview.");
+      },
+      getWorkingTreeStatus: () =>
+        deps.mustExec("git", ["status", "--porcelain", "--", ":!.sandcastle"], request.repoPath),
+      runFinalVerification: async () => {
+        const outcome = await deps.runHostFinalVerification(
+          request.repoPath,
+          ctx.specNumber,
+          config.verifyCommand,
+        );
+        finalIntegrationState.verificationPassed = outcome.passed;
+        return outcome;
+      },
+      syncAndPushDraftPr: async () => {
+        if (!config.resumeTicket) {
+          await deps.mustExec(
+            "git",
+            ["push", "--force-with-lease", "origin", request.integrationBranch],
+            request.repoPath,
+          );
+        }
+        return deps.ensureDraftPr(
+          request.repoPath,
+          ctx,
+          request.integrationBranch,
+          [ticket.number],
+          allComplete,
+        );
+      },
+      updatePrBodyWithEvidence: async (prUrl, verificationSummary) => {
+        await deps.generateAndApplyPrBody(
+          request.repoPath,
+          config.prModel,
+          request.integrationBranch,
+          ctx,
+          prUrl,
+          [ticket.number],
+          allComplete,
+          verificationSummary,
+          config.skillsDir,
+          config.verifyCommand,
+          config.allowWeb,
+        );
+      },
+      markPrReady: (prUrl) =>
+        allComplete
+          ? deps.markPrReady(request.repoPath, ctx.repoSlug, prUrl)
+          : Promise.resolve(),
+    },
+  });
+  finalIntegrationState.approved = finalization.approved;
+  if (!config.noPr && finalization.prUrl !== null) {
+    if (allComplete) {
+      console.log(`\nTicket #${ticket.number} draft PR ready: ${finalization.prUrl}`);
+    } else {
+      console.log(
+        `\nTicket #${ticket.number} complete! Draft PR stays draft: ${finalization.prUrl}`,
+      );
+    }
+  } else {
+    console.log(
+      `\nTicket #${ticket.number} complete!${config.noPr ? " (no-PR mode)" : ""}`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const runStartedAt = Date.now();
   const config = parseCliArgs(process.argv.slice(2));
+  const { executionMode, modeReason } = resolveExecutionMode(config.mode);
   const ctx =
     config.specFile !== null
       ? loadSpecFile(config.specFile)
@@ -262,7 +380,7 @@ async function main(): Promise<void> {
     console.log(`Config: ${config.configPath}`);
   }
   console.log(
-    `Builder: ${config.builderModel}${config.builderShellOnly ? " (shell-only)" : " (full-tools)"} | Verifiers: ${config.verifierModels.join(", ")} (timeout ${config.verifierIdleTimeoutSeconds}s)`,
+    `Mode: ${executionMode} (${modeReason}) | Builder: ${config.builderModel}${config.builderShellOnly ? " (shell-only)" : " (full-tools)"} | Verifiers: ${config.verifierModels.join(", ")} (timeout ${config.verifierIdleTimeoutSeconds}s)`,
   );
   console.log(
     `Base: ${config.baseBranch} | Integration: ${config.integrationBranch} | Max rounds: ${config.maxRounds} | Builder iterations: ${config.builderMaxIterations} | Concurrency: ${config.concurrency}${config.resumeTicket ? " | Resume-ticket mode" : " | Fresh-ticket mode"}${config.noPr ? " | No-PR mode" : ""}`,
@@ -325,6 +443,11 @@ async function main(): Promise<void> {
     );
   }
 
+  const directTicket =
+    config.mode === "direct"
+      ? (selectedTicket ?? (ctx.tickets.length === 1 ? ctx.tickets[0] : undefined))
+      : undefined;
+
   if (config.dryRun) {
     console.log("\n--dry-run enabled; exiting without running agents.");
     return;
@@ -351,6 +474,26 @@ async function main(): Promise<void> {
   };
 
   try {
+    if (config.mode === "direct") {
+      if (directTicket === undefined) {
+        throw new Error(
+          "--mode direct requires a single-ticket Spec or an explicit --ticket <number>.",
+        );
+      }
+      const ticket = directTicket;
+      await runDirectTicket({
+        config,
+        ctx,
+        ticket,
+        deps: createDirectRunnerDeps((request) =>
+          finalizeDirectTicket({ request, config, finalIntegrationState }),
+        ),
+        onTelemetry: recordTicketTelemetry,
+      });
+      runStatus = "success";
+      return;
+    }
+
     await prepareIntegrationBranch(config.repoPath, config.integrationBranch, config.baseBranch);
 
     const hostRepoMutex = new AsyncMutex();
@@ -602,6 +745,8 @@ async function main(): Promise<void> {
         concurrency: config.concurrency,
         maxRounds: config.maxRounds,
       },
+      executionMode,
+      modeReason,
       status: runStatus,
       durationMs: Date.now() - runStartedAt,
       tickets: [...ticketSummaries.values()],

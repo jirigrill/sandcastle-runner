@@ -41,6 +41,8 @@ function makeParams(overrides: Partial<BuildRunSummaryParams> = {}): BuildRunSum
       concurrency: 2,
       maxRounds: 4,
     },
+    executionMode: "worktrees",
+    modeReason: "configured mode: worktrees",
     status: "success",
     durationMs: 12345,
     tickets: [
@@ -100,6 +102,8 @@ describe("run summary", () => {
         concurrency: 2,
         maxRounds: 4,
       },
+      executionMode: "worktrees",
+      modeReason: "configured mode: worktrees",
       status: "success",
       durationMs: 12345,
       tickets: [
@@ -144,6 +148,51 @@ describe("run summary", () => {
     );
     expect(summary.status).toBe("failed");
     expect(summary.finalIntegrationReview).toBeNull();
+    expect(summary.postFlightGate).toBeUndefined();
+  });
+
+  it("records direct execution mode, completed ticket status, and optional post-flight gate outcome", () => {
+    const riskFlags = ["schema-change"];
+    const summary = buildRunSummary(
+      makeParams({
+        executionMode: "direct",
+        modeReason: "single-ticket task routed to direct",
+        tickets: [
+          {
+            ticketNumber: 22,
+            title: "Direct mode",
+            status: "completed",
+            durationMs: 5000,
+            roundsExecuted: 2,
+            deterministicGateFailures: 1,
+            consensusReview: {
+              phase1Approvals: 0,
+              phase2Debates: 0,
+              phase3Syntheses: 0,
+            },
+          },
+        ],
+        postFlightGate: {
+          escalated: false,
+          reason: null,
+          riskFlags,
+          shadowVote: "ship",
+          verifierApproved: true,
+        },
+      }),
+    );
+
+    expect(summary.executionMode).toBe("direct");
+    expect(summary.modeReason).toBe("single-ticket task routed to direct");
+    expect(summary.tickets[0]?.status).toBe("completed");
+    expect(summary.postFlightGate).toEqual({
+      escalated: false,
+      reason: null,
+      riskFlags: ["schema-change"],
+      shadowVote: "ship",
+      verifierApproved: true,
+    });
+    expect(summary.postFlightGate?.riskFlags).not.toBe(riskFlags);
   });
 
   it("formats run-summary.json as formatted JSON and persists it under .sandcastle/logs", () => {

@@ -1,4 +1,5 @@
 {
+  "mode": "worktrees",
   "baseBranch": "main",
   "builderModel": "opencode-go/deepseek-v4.1-flash#high",
   "verifierModels": [

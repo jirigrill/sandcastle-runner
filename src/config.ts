@@ -8,6 +8,30 @@ export const CONFIG_FILENAME = "sandcastle.config.json";
 export const RUNNER_ROOT = path.resolve(import.meta.dirname, "..");
 export const DEFAULT_VERIFY_COMMAND = "pnpm verify";
 
+export const RunnerModeSchema = z.enum(["auto", "direct", "subagents", "worktrees"]);
+export type RunnerMode = z.infer<typeof RunnerModeSchema>;
+
+export const EXECUTION_MODES = ["direct", "subagents", "worktrees"] as const;
+export type ExecutionMode = (typeof EXECUTION_MODES)[number];
+
+export interface ResolvedExecutionMode {
+  readonly executionMode: ExecutionMode;
+  readonly modeReason: string;
+}
+
+export function resolveExecutionMode(mode: RunnerMode): ResolvedExecutionMode {
+  if (mode === "direct") {
+    return { executionMode: "direct", modeReason: "configured mode: direct" };
+  }
+  if (mode === "worktrees") {
+    return { executionMode: "worktrees", modeReason: "configured mode: worktrees" };
+  }
+  return {
+    executionMode: "worktrees",
+    modeReason: `configured mode "${mode}" is not yet routed; using worktrees`,
+  };
+}
+
 const MODEL_SPEC_PATTERN = /^[^\s/#]+(?:\/[^\s/#]+)+(?:#[^\s#]+)?$/;
 
 export const ModelSpecSchema = z
@@ -19,6 +43,7 @@ export const ModelSpecSchema = z
 
 export const SandcastleConfigFileSchema = z
   .object({
+    mode: RunnerModeSchema.optional(),
     baseBranch: z.string().min(1).optional(),
     builderModel: ModelSpecSchema.optional(),
     verifierModels: z.array(ModelSpecSchema).min(1).optional(),
@@ -43,6 +68,7 @@ export const SandcastleConfigFileSchema = z
 export type SandcastleConfigFile = z.infer<typeof SandcastleConfigFileSchema>;
 
 export interface RunnerDefaults {
+  readonly mode: RunnerMode;
   readonly baseBranch: string;
   readonly builderModel: string;
   readonly verifierModels: readonly string[];
@@ -61,6 +87,7 @@ export interface RunnerDefaults {
 }
 
 export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
+  mode: "worktrees",
   baseBranch: "main",
   builderModel: "opencode-go/deepseek-v4.1-flash#high",
   verifierModels: ["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#xhigh"],

@@ -2,8 +2,10 @@ import path from "node:path";
 import {
   DEFAULT_RUNNER_CONFIG,
   ModelSpecSchema,
+  RunnerModeSchema,
   expandHomePath,
   loadConfigFile,
+  type RunnerMode,
 } from "./config.js";
 import { loadSpecFile } from "./spec-file.js";
 
@@ -13,6 +15,7 @@ export interface CliConfig {
   readonly specNumber: number;
   readonly specFile: string | null;
   readonly ticketNumber: number | undefined;
+  readonly mode: RunnerMode;
   readonly baseBranch: string;
   readonly integrationBranch: string;
   readonly builderModel: string;
@@ -34,10 +37,20 @@ export interface CliConfig {
 
 const USAGE =
   "Usage: pnpm run:spec -- --repo <path> (--spec <issue-number> | --spec-file <path>) [--ticket <issue-number>] " +
-  "[--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <ModelSpec>] " +
+  "[--mode auto|direct|subagents|worktrees] [--strict] [--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <ModelSpec>] " +
   "[--verifiers <ModelSpec,ModelSpec>] [--pr-model <ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
   "[--verifier-timeout 1200] [--skills-dir <path>] [--verify-command <sh-command>] [--builder-full-tools] [--no-web] [--fast] [--fresh] [--no-pr] [--dry-run]\n" +
   "ModelSpec format: provider/model[#effort] (e.g. opencode-go/deepseek-v4.1-flash#high; omit #<effort> for provider default)";
+
+function parseModeFlag(raw: string): RunnerMode {
+  const parsed = RunnerModeSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(
+      `Invalid value for --mode ("${raw}"): expected auto, direct, subagents, or worktrees.\n${USAGE}`,
+    );
+  }
+  return parsed.data;
+}
 
 function parseModelSpec(raw: string, flagName: string): string {
   const parsed = ModelSpecSchema.safeParse(raw);
@@ -87,6 +100,7 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   let noPrOverride: boolean | undefined;
   let resumeTicketOverride: boolean | undefined;
   let allowWebOverride: boolean | undefined;
+  let strictMode = false;
   let fastVerifyOverride: boolean | undefined;
 
   for (let i = 0; i < argv.length; i++) {
@@ -112,6 +126,10 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     }
     if (arg === "--no-web") {
       allowWebOverride = false;
+      continue;
+    }
+    if (arg === "--strict") {
+      strictMode = true;
       continue;
     }
     if (arg === "--fast") {
@@ -170,12 +188,23 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     verifyCommandFlag !== undefined ? "--verify-command" : "verifyCommand",
   );
 
+  const modeFlagRaw = flags.get("mode");
+  const modeFlag = modeFlagRaw !== undefined ? parseModeFlag(modeFlagRaw) : undefined;
+  if (strictMode && modeFlag !== undefined && modeFlag !== "worktrees") {
+    throw new Error(
+      `--strict is an alias for --mode worktrees and cannot be combined with --mode ${modeFlag}.\n${USAGE}`,
+    );
+  }
+  const mode: RunnerMode =
+    strictMode ? "worktrees" : (modeFlag ?? fileCfg.mode ?? DEFAULT_RUNNER_CONFIG.mode);
+
   return {
     repoPath,
     configPath,
     specNumber,
     specFile,
     ticketNumber,
+    mode,
     baseBranch: flags.get("base-branch") ?? fileCfg.baseBranch ?? DEFAULT_RUNNER_CONFIG.baseBranch,
     integrationBranch: flags.get("integration") ?? `integration/spec-${specNumber}`,
     builderModel:
