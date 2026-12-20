@@ -426,10 +426,17 @@ export async function runTicketPipeline(
 
       status = "merged";
     } finally {
-      if (sandbox !== undefined) {
-        await sandbox.close();
+      try {
+        if (sandbox !== undefined) {
+          try {
+            await sandbox.close();
+          } catch (err) {
+            console.warn(`[ticket #${ticket.number}] sandbox close failed:`, err);
+          }
+        }
+      } finally {
+        await wt.close();
       }
-      await wt.close();
     }
   } finally {
     onTelemetry?.({

@@ -2,7 +2,7 @@
 
 Reusable TypeScript orchestrator built on `@ai-hero/sandcastle` that executes GitHub Spec or offline local Spec JSON + sub-issue task graphs in parallel using an iterative Builder ↔ Verifier loop in OpenCode inside macOS Seatbelt sandboxes.
 
-In v2, execution modes are `direct` (warm single session + `DeterministicGate` + `PostFlightGate`), `subagents` (warm `Orchestrator` + injected read-only cross-model `Verifier` subagents), and `worktrees` (isolated parallel ticket worktree DAG, explicit opt-in via `--mode worktrees` / `--strict`). `--mode auto` selects only between `direct` and `subagents`; `worktrees` is never auto-selected.
+In v2, the execution architecture spans `direct` (warm single session + `DeterministicGate` + `PostFlightGate`), `subagents` (warm `Orchestrator` + injected read-only cross-model `Verifier` subagents), and `worktrees` (isolated parallel ticket worktree DAG). The v2 `--mode <auto|direct|subagents|worktrees>` / `--strict` selection flags are planned roadmap work and not yet implemented; the CLI currently always executes `worktrees` mode. When implemented, `--mode auto` selects only between `direct` and `subagents`; `worktrees` is never auto-selected.
 
 ## Verification
 
