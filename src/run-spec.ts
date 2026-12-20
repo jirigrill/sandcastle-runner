@@ -286,8 +286,9 @@ export async function finalizeDirectTicket(params: {
   const { request, config, finalIntegrationState } = params;
   const deps = { ...defaultDirectFinalizationDeps, ...params.deps };
   const { ticket, spec: ctx } = request;
-  let verificationPassed: boolean | null = null;
   const allComplete = ctx.isStandalone || ctx.tickets.length === 1;
+  finalIntegrationState.applicable = true;
+  finalIntegrationState.rounds = 0;
   const finalization = await deps.finalizeIntegrationBranch({
     isStandalone: true,
     noPr: request.noPr,
@@ -306,19 +307,24 @@ export async function finalizeDirectTicket(params: {
           ctx.specNumber,
           config.verifyCommand,
         );
-        verificationPassed = outcome.passed;
+        finalIntegrationState.verificationPassed = outcome.passed;
         return outcome;
       },
       syncAndPushDraftPr: async () => {
-        const prUrl = await deps.ensureDraftPr(
+        if (!config.resumeTicket) {
+          await deps.mustExec(
+            "git",
+            ["push", "--force-with-lease", "origin", request.integrationBranch],
+            request.repoPath,
+          );
+        }
+        return deps.ensureDraftPr(
           request.repoPath,
           ctx,
           request.integrationBranch,
           [ticket.number],
           allComplete,
         );
-        await deps.mustExec("git", ["push", "origin", request.integrationBranch], request.repoPath);
-        return prUrl;
       },
       updatePrBodyWithEvidence: async (prUrl, verificationSummary) => {
         await deps.generateAndApplyPrBody(
@@ -341,10 +347,7 @@ export async function finalizeDirectTicket(params: {
           : Promise.resolve(),
     },
   });
-  finalIntegrationState.applicable = true;
-  finalIntegrationState.rounds = 0;
   finalIntegrationState.approved = finalization.approved;
-  finalIntegrationState.verificationPassed = verificationPassed;
   if (!config.noPr && finalization.prUrl !== null) {
     if (allComplete) {
       console.log(`\nTicket #${ticket.number} draft PR ready: ${finalization.prUrl}`);

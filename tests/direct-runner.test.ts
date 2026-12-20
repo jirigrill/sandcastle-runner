@@ -584,4 +584,120 @@ describe("finalizeDirectTicket", () => {
     );
     expect(io.markPrReady).toHaveBeenCalledWith(repoPath, ctx.repoSlug, prUrl);
   });
+
+  it("force-pushes before creating the draft PR for a --fresh direct run", async () => {
+    const repoPath = makeTempDir();
+    const ctx = makeContext();
+    const ticket = ctx.tickets[0]!;
+    const config = makeConfig(repoPath, { resumeTicket: false });
+    const baseIo = makeDirectFinalizationIo();
+    const calls: string[] = [];
+    const io = {
+      ...baseIo,
+      mustExec: vi.fn(async (_cmd: string, args: readonly string[], _cwd: string) => {
+        calls.push(`mustExec:${args.join(" ")}`);
+        return "";
+      }),
+      ensureDraftPr: vi.fn(async () => {
+        calls.push("ensureDraftPr");
+        return prUrl;
+      }),
+    };
+
+    await finalizeDirectTicket({
+      request: {
+        repoPath,
+        integrationBranch: config.integrationBranch,
+        ticket,
+        spec: ctx,
+        noPr: false,
+      },
+      config,
+      finalIntegrationState: {
+        applicable: false,
+        rounds: 0,
+        approved: false,
+        verificationPassed: null,
+      },
+      deps: io,
+    });
+
+    expect(io.mustExec).toHaveBeenCalledWith(
+      "git",
+      ["push", "--force-with-lease", "origin", config.integrationBranch],
+      repoPath,
+    );
+    expect(calls.indexOf(`mustExec:push --force-with-lease origin ${config.integrationBranch}`)).toBeLessThan(
+      calls.indexOf("ensureDraftPr"),
+    );
+  });
+
+  it("does not force-push on a default resume direct run", async () => {
+    const repoPath = makeTempDir();
+    const ctx = makeContext();
+    const ticket = ctx.tickets[0]!;
+    const config = makeConfig(repoPath);
+    const io = makeDirectFinalizationIo();
+
+    await finalizeDirectTicket({
+      request: {
+        repoPath,
+        integrationBranch: config.integrationBranch,
+        ticket,
+        spec: ctx,
+        noPr: false,
+      },
+      config,
+      finalIntegrationState: {
+        applicable: false,
+        rounds: 0,
+        approved: false,
+        verificationPassed: null,
+      },
+      deps: io,
+    });
+
+    expect(io.mustExec).not.toHaveBeenCalled();
+    expect(io.ensureDraftPr).toHaveBeenCalledTimes(1);
+  });
+
+  it("captures the failed final verification outcome before finalization rejects", async () => {
+    const repoPath = makeTempDir();
+    const ctx = makeContext();
+    const ticket = ctx.tickets[0]!;
+    const config = makeConfig(repoPath);
+    const io = makeDirectFinalizationIo();
+    io.runHostFinalVerification.mockResolvedValue({
+      passed: false,
+      summary: "verify failed",
+    });
+    const finalIntegrationState: DirectFinalizationState = {
+      applicable: false,
+      rounds: 0,
+      approved: false,
+      verificationPassed: null,
+    };
+
+    await expect(
+      finalizeDirectTicket({
+        request: {
+          repoPath,
+          integrationBranch: config.integrationBranch,
+          ticket,
+          spec: ctx,
+          noPr: false,
+        },
+        config,
+        finalIntegrationState,
+        deps: io,
+      }),
+    ).rejects.toThrow("Final verification failed.");
+
+    expect(finalIntegrationState).toEqual({
+      applicable: true,
+      rounds: 0,
+      approved: false,
+      verificationPassed: false,
+    });
+  });
 });
