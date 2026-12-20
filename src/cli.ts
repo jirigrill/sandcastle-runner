@@ -2,217 +2,122 @@ import path from "node:path";
 import {
   DEFAULT_RUNNER_CONFIG,
   ModelSpecSchema,
+  type RunnerDefaults,
   expandHomePath,
   loadConfigFile,
 } from "./config.js";
-import { loadSpecFile } from "./spec-file.js";
+import { loadSpecFile } from "./spec.js";
 
-export interface CliConfig {
+export interface CliConfig extends RunnerDefaults {
   readonly repoPath: string;
   readonly configPath: string | null;
   readonly specNumber: number;
   readonly specFile: string | null;
   readonly ticketNumber: number | undefined;
-  readonly baseBranch: string;
   readonly integrationBranch: string;
-  readonly builderModel: string;
-  readonly verifierModels: readonly string[];
-  readonly prModel: string;
-  readonly maxRounds: number;
-  readonly builderMaxIterations: number;
-  readonly concurrency: number;
-  readonly verifierIdleTimeoutSeconds: number;
-  readonly skillsDir: string;
-  readonly dryRun: boolean;
-  readonly builderShellOnly: boolean;
   readonly noPr: boolean;
-  readonly resumeTicket: boolean;
-  readonly verifyCommand: string;
-  readonly allowWeb: boolean;
+  readonly dryRun: boolean;
+  readonly fresh: boolean;
 }
 
+const VALUE_FLAGS = new Set([
+  "repo", "spec", "issue", "spec-file", "ticket", "builder", "verifier", "verify-command", "base-branch", "config",
+]);
+const BOOL_FLAGS = new Set(["no-pr", "dry-run", "fresh"]);
+
 const USAGE =
-  "Usage: pnpm run:spec -- --repo <path> (--spec <issue-number> | --spec-file <path>) [--ticket <issue-number>] " +
-  "[--config <path>] [--base-branch <branch>] [--integration <branch>] [--builder <ModelSpec>] " +
-  "[--verifiers <ModelSpec,ModelSpec>] [--pr-model <ModelSpec>] [--max-rounds 4] [--builder-iterations 5] [--concurrency 3] " +
-  "[--verifier-timeout 1200] [--skills-dir <path>] [--verify-command <sh-command>] [--builder-full-tools] [--no-web] [--fresh] [--no-pr] [--dry-run]\n" +
-  "ModelSpec format: provider/model[#effort] (e.g. opencode-go/deepseek-v4.1-flash#high; omit #<effort> for provider default)";
+  "Usage: pnpm run:spec -- --repo <path> (--spec <N> | --issue <N> | --spec-file <path>) " +
+  "[--ticket <N>] [--builder <ModelSpec>] [--verifier <ModelSpec>] [--verify-command <cmd>] " +
+  "[--base-branch <branch>] [--no-pr] [--dry-run] [--fresh] [--config <path>]";
 
 function parseModelSpec(raw: string, flagName: string): string {
   const parsed = ModelSpecSchema.safeParse(raw);
   if (!parsed.success) {
-    const reason = parsed.error.issues[0]?.message ?? "Invalid ModelSpec";
-    throw new Error(`Invalid value for --${flagName} ("${raw}"): ${reason}\n${USAGE}`);
+    throw new Error(`Invalid value for --${flagName} ("${raw}"): ${parsed.error.issues[0]?.message ?? "Invalid ModelSpec"}\n${USAGE}`);
   }
   return parsed.data;
 }
 
-function parseModelList(raw: string | undefined, fallback: readonly string[]): readonly string[] {
-  if (raw === undefined) {
-    return fallback;
-  }
-  if (raw.length === 0) {
-    throw new Error(`--verifiers must contain at least one ModelSpec.\n${USAGE}`);
-  }
-  return raw.split(",").map((entry) => parseModelSpec(entry, "verifiers"));
-}
-
-function parsePositiveInt(raw: string | undefined, fallback: number, flagName: string): number {
-  if (raw === undefined) {
-    return fallback;
-  }
-  if (!/^\d+$/.test(raw)) {
-    throw new Error(`Invalid integer for --${flagName}: "${raw}"`);
-  }
+function parsePositiveInt(raw: string, flagName: string): number {
+  if (!/^\d+$/.test(raw)) throw new Error(`Invalid integer for --${flagName}: "${raw}"\n${USAGE}`);
   const value = Number(raw);
-  if (!Number.isSafeInteger(value) || value < 1) {
-    throw new Error(`Flag --${flagName} must be >= 1, got ${raw}`);
-  }
+  if (!Number.isSafeInteger(value) || value < 1) throw new Error(`Flag --${flagName} must be >= 1, got ${raw}\n${USAGE}`);
   return value;
 }
 
-function normalizeVerifyCommand(raw: string, sourceLabel: string): string {
+function requireNonEmpty(raw: string, label: string): string {
   const trimmed = raw.trim();
-  if (trimmed.length === 0) {
-    throw new Error(`${sourceLabel} must be a non-empty verification command.\n${USAGE}`);
-  }
+  if (trimmed.length === 0) throw new Error(`${label} must be non-empty.\n${USAGE}`);
   return trimmed;
 }
 
-export function parseCliArgs(argv: readonly string[]): CliConfig {
-  const flags = new Map<string, string>();
-  let dryRun = false;
-  let builderShellOnlyOverride: boolean | undefined;
-  let noPrOverride: boolean | undefined;
-  let resumeTicketOverride: boolean | undefined;
-  let allowWebOverride: boolean | undefined;
-
+function parseRawArgs(argv: readonly string[]): { values: Map<string, string>; bools: Set<string> } {
+  const values = new Map<string, string>();
+  const bools = new Set<string>();
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === undefined || arg === "--") {
+    if (arg === undefined || arg === "--") continue;
+    if (!arg.startsWith("--")) throw new Error(`Unexpected positional argument: "${arg}"\n${USAGE}`);
+    const name = arg.slice(2);
+    if (BOOL_FLAGS.has(name)) {
+      bools.add(name);
       continue;
     }
-    if (arg === "--dry-run") {
-      dryRun = true;
-      continue;
-    }
-    if (arg === "--builder-full-tools") {
-      builderShellOnlyOverride = false;
-      continue;
-    }
-    if (arg === "--no-pr") {
-      noPrOverride = true;
-      continue;
-    }
-    if (arg === "--fresh") {
-      resumeTicketOverride = false;
-      continue;
-    }
-    if (arg === "--no-web") {
-      allowWebOverride = false;
-      continue;
-    }
-    if (!arg.startsWith("--")) {
-      throw new Error(`Unexpected positional argument: "${arg}"\n${USAGE}`);
-    }
+    if (!VALUE_FLAGS.has(name)) throw new Error(`Unknown flag: ${arg}\n${USAGE}`);
     const next = argv[i + 1];
-    if (next === undefined || next.startsWith("--")) {
-      throw new Error(`Missing value for flag ${arg}\n${USAGE}`);
-    }
-    flags.set(arg.slice(2), next);
+    if (next === undefined || next.startsWith("--")) throw new Error(`Missing value for flag ${arg}\n${USAGE}`);
+    values.set(name, next);
     i++;
   }
+  return { values, bools };
+}
 
-  const specRaw = flags.get("spec");
-  const specFileRaw = flags.get("spec-file");
-  if (specRaw !== undefined && specFileRaw !== undefined) {
-    throw new Error(
-      `--spec and --spec-file are mutually exclusive; provide exactly one.\n${USAGE}`,
-    );
-  }
-  if (specRaw === undefined && specFileRaw === undefined) {
-    throw new Error(
-      `Missing required --spec or --spec-file flag; provide exactly one.\n${USAGE}`,
-    );
-  }
+function resolveTarget(values: Map<string, string>): { specNumber: number; specFile: string | null } {
+  const [specRaw, issueRaw, specFileRaw] = [values.get("spec"), values.get("issue"), values.get("spec-file")];
+  const provided = [specRaw, issueRaw, specFileRaw].filter((v) => v !== undefined).length;
+  if (provided === 0) throw new Error(`Missing required --spec, --issue, or --spec-file flag.\n${USAGE}`);
+  if (provided > 1) throw new Error(`--spec, --issue, and --spec-file are mutually exclusive.\n${USAGE}`);
+  if (specRaw !== undefined) return { specNumber: parsePositiveInt(specRaw, "spec"), specFile: null };
+  if (issueRaw !== undefined) return { specNumber: parsePositiveInt(issueRaw, "issue"), specFile: null };
+  const resolved = expandHomePath(specFileRaw!);
+  return { specNumber: loadSpecFile(resolved).specNumber, specFile: resolved };
+}
 
-  let specNumber: number;
-  let specFile: string | null = null;
-  if (specRaw !== undefined) {
-    specNumber = parsePositiveInt(specRaw, 0, "spec");
-  } else {
-    const resolvedSpecFile = expandHomePath(specFileRaw!);
-    specNumber = loadSpecFile(resolvedSpecFile).specNumber;
-    specFile = resolvedSpecFile;
-  }
+function mergeConfigDefaults(fileCfg: Partial<RunnerDefaults>): RunnerDefaults {
+  return {
+    ...DEFAULT_RUNNER_CONFIG,
+    ...fileCfg,
+    skillsDir:
+      fileCfg.skillsDir !== undefined
+        ? expandHomePath(fileCfg.skillsDir)
+        : DEFAULT_RUNNER_CONFIG.skillsDir,
+  };
+}
 
-  const ticketRaw = flags.get("ticket");
-  const ticketNumber =
-    ticketRaw !== undefined ? parsePositiveInt(ticketRaw, 0, "ticket") : undefined;
-
-  const repoPath = path.resolve(flags.get("repo") ?? process.cwd());
-  const { config: fileCfg, sourcePath: configPath } = loadConfigFile(repoPath, flags.get("config"));
-
-  const rawSkillsDir = flags.get("skills-dir") ?? fileCfg.skillsDir;
-  const builderFlag = flags.get("builder");
-  const prModelFlag = flags.get("pr-model");
-  const verifyCommandFlag = flags.get("verify-command");
-  const rawVerifyCommand =
-    verifyCommandFlag ?? fileCfg.verifyCommand ?? DEFAULT_RUNNER_CONFIG.verifyCommand;
-  const verifyCommand = normalizeVerifyCommand(
-    rawVerifyCommand,
-    verifyCommandFlag !== undefined ? "--verify-command" : "verifyCommand",
-  );
+export function parseCliArgs(argv: readonly string[]): CliConfig {
+  const { values, bools } = parseRawArgs(argv);
+  const { specNumber, specFile } = resolveTarget(values);
+  const repoPath = path.resolve(values.get("repo") ?? process.cwd());
+  const { config: fileCfg, sourcePath: configPath } = loadConfigFile(repoPath, values.get("config"));
+  const base = mergeConfigDefaults(fileCfg);
+  const [ticketRaw, builderRaw, verifierRaw, verifyCmdRaw, baseBranchRaw] = [
+    values.get("ticket"), values.get("builder"), values.get("verifier"), values.get("verify-command"), values.get("base-branch"),
+  ];
 
   return {
+    ...base,
     repoPath,
     configPath,
     specNumber,
     specFile,
-    ticketNumber,
-    baseBranch: flags.get("base-branch") ?? fileCfg.baseBranch ?? DEFAULT_RUNNER_CONFIG.baseBranch,
-    integrationBranch: flags.get("integration") ?? `integration/spec-${specNumber}`,
-    builderModel:
-      builderFlag !== undefined
-        ? parseModelSpec(builderFlag, "builder")
-        : (fileCfg.builderModel ?? DEFAULT_RUNNER_CONFIG.builderModel),
-    verifierModels: parseModelList(
-      flags.get("verifiers") ?? flags.get("verifier"),
-      fileCfg.verifierModels ?? DEFAULT_RUNNER_CONFIG.verifierModels,
-    ),
-    prModel:
-      prModelFlag !== undefined
-        ? parseModelSpec(prModelFlag, "pr-model")
-        : (fileCfg.prModel ?? DEFAULT_RUNNER_CONFIG.prModel),
-    maxRounds: parsePositiveInt(
-      flags.get("max-rounds"),
-      fileCfg.maxRounds ?? DEFAULT_RUNNER_CONFIG.maxRounds,
-      "max-rounds",
-    ),
-    builderMaxIterations: parsePositiveInt(
-      flags.get("builder-iterations"),
-      fileCfg.builderMaxIterations ?? DEFAULT_RUNNER_CONFIG.builderMaxIterations,
-      "builder-iterations",
-    ),
-    concurrency: parsePositiveInt(
-      flags.get("concurrency"),
-      fileCfg.concurrency ?? DEFAULT_RUNNER_CONFIG.concurrency,
-      "concurrency",
-    ),
-    verifierIdleTimeoutSeconds: parsePositiveInt(
-      flags.get("verifier-timeout"),
-      fileCfg.verifierIdleTimeoutSeconds ?? DEFAULT_RUNNER_CONFIG.verifierIdleTimeoutSeconds,
-      "verifier-timeout",
-    ),
-    skillsDir:
-      rawSkillsDir !== undefined ? expandHomePath(rawSkillsDir) : DEFAULT_RUNNER_CONFIG.skillsDir,
-    dryRun,
-    builderShellOnly:
-      builderShellOnlyOverride ?? fileCfg.builderShellOnly ?? DEFAULT_RUNNER_CONFIG.builderShellOnly,
-    noPr: specFile !== null ? true : (noPrOverride ?? fileCfg.noPr ?? DEFAULT_RUNNER_CONFIG.noPr),
-    resumeTicket:
-      resumeTicketOverride ?? fileCfg.resumeTicket ?? DEFAULT_RUNNER_CONFIG.resumeTicket,
-    verifyCommand,
-    allowWeb: allowWebOverride ?? fileCfg.allowWeb ?? DEFAULT_RUNNER_CONFIG.allowWeb,
+    ticketNumber: ticketRaw !== undefined ? parsePositiveInt(ticketRaw, "ticket") : undefined,
+    baseBranch: requireNonEmpty(baseBranchRaw ?? base.baseBranch, baseBranchRaw !== undefined ? "--base-branch" : "baseBranch"),
+    integrationBranch: `integration/spec-${specNumber}`,
+    builderModel: builderRaw !== undefined ? parseModelSpec(builderRaw, "builder") : base.builderModel,
+    verifierModel: verifierRaw !== undefined ? parseModelSpec(verifierRaw, "verifier") : base.verifierModel,
+    verifyCommand: requireNonEmpty(verifyCmdRaw ?? base.verifyCommand, verifyCmdRaw !== undefined ? "--verify-command" : "verifyCommand"),
+    noPr: specFile !== null ? true : bools.has("no-pr"),
+    dryRun: bools.has("dry-run"),
+    fresh: bools.has("fresh"),
   };
 }

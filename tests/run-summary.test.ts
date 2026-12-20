@@ -1,19 +1,18 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   RUN_SUMMARY_FILENAME,
+  SANDCASTLE_LOGS_SUBDIR,
   buildRunSummary,
-  formatRunSummary,
   writeRunSummary,
-  type BuildRunSummaryParams,
 } from "../src/run-summary.js";
 
 const tempDirs: string[] = [];
 
-function makeTempRepo(): string {
-  const dir = mkdtempSync(path.join(tmpdir(), "sandcastle-run-summary-"));
+function makeTempDir(prefix = "sandcastle-summary-"): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
   tempDirs.push(dir);
   return dir;
 }
@@ -24,141 +23,74 @@ afterEach(() => {
   }
 });
 
-function makeParams(overrides: Partial<BuildRunSummaryParams> = {}): BuildRunSummaryParams {
-  return {
-    spec: {
-      number: 16,
-      title: "Offline specs and telemetry",
-      url: "https://github.com/example/repo/issues/16",
-      repoSlug: "example/repo",
-      isStandalone: false,
-    },
-    config: {
-      builderModel: "opencode-go/deepseek-v4.1-flash#high",
-      verifierModels: ["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#xhigh"],
-      verifyCommand: "npm test",
-      allowWeb: false,
-      concurrency: 2,
-      maxRounds: 4,
-    },
-    status: "success",
-    durationMs: 12345,
-    tickets: [
-      {
-        ticketNumber: 18,
-        title: "Second",
-        status: "merged",
-        durationMs: 3000,
-        roundsExecuted: 2,
-        deterministicGateFailures: 1,
-        consensusReview: {
-          phase1Approvals: 0,
-          phase2Debates: 1,
-          phase3Syntheses: 1,
-        },
-      },
-      {
-        ticketNumber: 17,
-        title: "First",
-        status: "skipped",
-        durationMs: 0,
-        roundsExecuted: 0,
-        deterministicGateFailures: 0,
-        consensusReview: {
-          phase1Approvals: 0,
-          phase2Debates: 0,
-          phase3Syntheses: 0,
-        },
-      },
-    ],
-    finalIntegrationReview: {
-      rounds: 2,
-      approved: false,
-      verificationPassed: true,
-    },
-    ...overrides,
-  };
-}
+const BASE_SPEC = {
+  number: 30,
+  title: "Thin v2",
+  url: "https://github.com/owner/repo/issues/30",
+  repoSlug: "owner/repo",
+  isStandalone: false,
+} as const;
 
-describe("run summary", () => {
-  it("builds a self-describing summary with config snapshot and sorted tickets", () => {
-    const summary = buildRunSummary(makeParams());
+const BASE_CONFIG = {
+  builderModel: "opencode-go/deepseek-v4.1-flash#high",
+  verifierModel: "opencode-go/qwen3.8-flash#xhigh",
+  verifyCommand: "pnpm verify",
+  allowWeb: true,
+  maxVerifyRounds: 3,
+  maxGateRetries: 3,
+} as const;
 
-    expect(summary).toEqual({
-      spec: {
-        number: 16,
-        title: "Offline specs and telemetry",
-        url: "https://github.com/example/repo/issues/16",
-        repoSlug: "example/repo",
-        isStandalone: false,
-      },
-      config: {
-        builderModel: "opencode-go/deepseek-v4.1-flash#high",
-        verifierModels: ["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#xhigh"],
-        verifyCommand: "npm test",
-        allowWeb: false,
-        concurrency: 2,
-        maxRounds: 4,
-      },
+describe("run-summary", () => {
+  it("builds and writes a sorted success RunSummary to .sandcastle/logs/run-summary.json", () => {
+    const repo = makeTempDir();
+    const summary = buildRunSummary({
+      spec: BASE_SPEC,
+      config: BASE_CONFIG,
       status: "success",
-      durationMs: 12345,
+      durationMs: 12_345.6,
+      prUrl: "https://github.com/owner/repo/pull/99",
       tickets: [
-        {
-          ticketNumber: 17,
-          title: "First",
-          status: "skipped",
-          durationMs: 0,
-          roundsExecuted: 0,
-          deterministicGateFailures: 0,
-          consensusReview: {
-            phase1Approvals: 0,
-            phase2Debates: 0,
-            phase3Syntheses: 0,
-          },
-        },
-        {
-          ticketNumber: 18,
-          title: "Second",
-          status: "merged",
-          durationMs: 3000,
-          roundsExecuted: 2,
-          deterministicGateFailures: 1,
-          consensusReview: {
-            phase1Approvals: 0,
-            phase2Debates: 1,
-            phase3Syntheses: 1,
-          },
-        },
+        { ticketNumber: 32, title: "Pipeline", status: "completed", durationMs: 5000.2, gateRetries: 1 },
+        { ticketNumber: 31, title: "Core", status: "completed", durationMs: 4000.8, gateRetries: 0 },
       ],
-      finalIntegrationReview: {
-        rounds: 2,
-        approved: false,
-        verificationPassed: true,
-      },
+      verifyPhase: { rounds: 1, approved: true, blockingIssuesRemaining: 0 },
     });
+
+    const outPath = writeRunSummary(repo, summary);
+    expect(outPath).toBe(path.join(repo, SANDCASTLE_LOGS_SUBDIR, RUN_SUMMARY_FILENAME));
+    const raw = readFileSync(outPath, "utf8");
+    expect(raw.endsWith("\n")).toBe(true);
+
+    const parsed = JSON.parse(raw);
+    expect(parsed.status).toBe("success");
+    expect(parsed.durationMs).toBe(12_346);
+    expect(parsed.error).toBeNull();
+    expect(parsed.prUrl).toBe("https://github.com/owner/repo/pull/99");
+    expect(parsed.tickets.map((t: { ticketNumber: number }) => t.ticketNumber)).toEqual([31, 32]);
+    expect(parsed.verifyPhase).toEqual({ rounds: 1, approved: true, blockingIssuesRemaining: 0 });
   });
 
-  it("defaults finalIntegrationReview to null and records failed status", () => {
-    const summary = buildRunSummary(
-      makeParams({ status: "failed", finalIntegrationReview: undefined }),
-    );
-    expect(summary.status).toBe("failed");
-    expect(summary.finalIntegrationReview).toBeNull();
-  });
+  it("emits a failure RunSummary with normalized durations and null verifyPhase when aborted", () => {
+    const repo = makeTempDir();
+    const summary = buildRunSummary({
+      spec: BASE_SPEC,
+      config: BASE_CONFIG,
+      status: "failed",
+      durationMs: -50,
+      error: "DeterministicGate failed after 3 retries",
+      tickets: [
+        { ticketNumber: 31, title: "Core", status: "failed", durationMs: Number.NaN, gateRetries: 3 },
+        { ticketNumber: 32, title: "Pipeline", status: "skipped", durationMs: 0, gateRetries: 0 },
+      ],
+    });
 
-  it("formats run-summary.json as formatted JSON and persists it under .sandcastle/logs", () => {
-    const repoPath = makeTempRepo();
-    const summary = buildRunSummary(makeParams());
-
-    const formatted = formatRunSummary(summary);
-    expect(formatted.endsWith("\n")).toBe(true);
-    expect(formatted).toContain('\n  "config": {');
-    expect(JSON.parse(formatted)).toEqual(summary);
-
-    const writtenPath = writeRunSummary(repoPath, summary);
-    expect(writtenPath).toBe(path.join(repoPath, ".sandcastle", "logs", RUN_SUMMARY_FILENAME));
-    expect(RUN_SUMMARY_FILENAME).toBe("run-summary.json");
-    expect(existsSync(writtenPath)).toBe(true);
-    expect(JSON.parse(readFileSync(writtenPath, "utf8"))).toEqual(summary);
+    const outPath = writeRunSummary(repo, summary);
+    const parsed = JSON.parse(readFileSync(outPath, "utf8"));
+    expect(parsed.status).toBe("failed");
+    expect(parsed.durationMs).toBe(0);
+    expect(parsed.error).toBe("DeterministicGate failed after 3 retries");
+    expect(parsed.prUrl).toBeNull();
+    expect(parsed.verifyPhase).toBeNull();
+    expect(parsed.tickets[0].durationMs).toBe(0);
   });
 });
