@@ -9,13 +9,14 @@ import {
   DIRECT_PROMPT_FILENAME,
   boundDirectGateFeedback,
   prepareDirectIntegrationBranch,
+  runDirectPostFlightGate,
   runDirectTicket,
   type DirectFinalizeRequest,
   type DirectRunnerDeps,
 } from "../src/direct-runner.js";
 import { finalizeIntegrationBranch, type FinalizationDeps } from "../src/finalization.js";
 import type { SpecContext, TicketNode } from "../src/github.js";
-import type { TicketRunSummary } from "../src/run-summary.js";
+import type { PostFlightGateSummary, TicketRunSummary } from "../src/run-summary.js";
 import { PROMPTS_DIR } from "../src/sandbox.js";
 import {
   finalizeDirectTicket,
@@ -82,6 +83,10 @@ function makeConfig(repoPath: string, overrides: Partial<CliConfig> = {}): CliCo
     integrationBranch: "integration/spec-20",
     builderModel: "opencode-go/deepseek-v4.1-flash#high",
     orchestratorModel: "opencode-go/orchestrator#high",
+    triageModel: "opencode-go/claude-haiku-5-5",
+    triageShadow: true,
+    escalateDiffLines: 150,
+    escalateDiffFiles: 5,
     verifierModels: ["opencode-go/hy4-flash#high"],
     prModel: "opencode-go/qwen3.8-flash#xhigh",
     maxRounds: 3,
@@ -109,6 +114,19 @@ function makeRunnerDeps(overrides: Partial<DirectRunnerDeps> = {}): DirectRunner
     prepareBranch: vi.fn<DirectRunnerDeps["prepareBranch"]>(async () => ({ baseSha: "base" })),
     startSession: vi.fn<DirectRunnerDeps["startSession"]>(async () => ({})),
     runGate: vi.fn<DirectRunnerDeps["runGate"]>(async () => null),
+    runPostFlightGate: vi.fn<DirectRunnerDeps["runPostFlightGate"]>(async () => ({
+      escalated: false,
+      reason: null,
+      riskFlags: [],
+      shadowVote: null,
+      shouldRunVerifier: false,
+      layer: null,
+    })),
+    runVerifier: vi.fn<DirectRunnerDeps["runVerifier"]>(async () => ({
+      approved: true,
+      summary: "approved",
+      issues: [],
+    })),
     finalize: vi.fn<DirectRunnerDeps["finalize"]>(async () => {}),
     ...overrides,
   };
@@ -701,5 +719,294 @@ describe("finalizeDirectTicket", () => {
       approved: false,
       verificationPassed: false,
     });
+  });
+});
+
+describe("direct PostFlightGate and System 2 escalation loop", () => {
+  const layer1Decision = {
+    escalated: true,
+    reason: "Layer 1: changed lines 200 > 150",
+    riskFlags: [],
+    shadowVote: null,
+    shouldRunVerifier: true,
+    layer: 1 as const,
+  };
+
+  it("runs the cold System 2 Verifier on escalation and records the gate outcome", async () => {
+    const repoPath = makeTempDir();
+    const ticket = makeTicket();
+    const ctx = makeContext();
+    const config = makeConfig(repoPath);
+    const runPostFlightGate = vi.fn<DirectRunnerDeps["runPostFlightGate"]>(
+      async () => layer1Decision,
+    );
+    const runVerifier = vi.fn<DirectRunnerDeps["runVerifier"]>(async () => ({
+      approved: true,
+      summary: "looks correct",
+      issues: [],
+    }));
+    const deps = makeRunnerDeps({ runPostFlightGate, runVerifier });
+    const postFlight: PostFlightGateSummary[] = [];
+
+    await runDirectTicket({
+      config,
+      ctx,
+      ticket,
+      deps,
+      onPostFlightGate: (summary) => postFlight.push(summary),
+    });
+
+    expect(runPostFlightGate).toHaveBeenCalledWith({
+      repoPath,
+      baseSha: "base",
+      ticket,
+      deterministicGateRetries: 0,
+      config: {
+        escalateDiffLines: 150,
+        escalateDiffFiles: 5,
+        triageModel: "opencode-go/claude-haiku-5-5",
+        triageShadow: true,
+      },
+      triageAdapter: null,
+    });
+    expect(runVerifier).toHaveBeenCalledTimes(1);
+    const verifierRequest = vi.mocked(runVerifier).mock.calls[0]![0];
+    expect(verifierRequest.model).toBe(config.verifierModels[0]);
+    expect(verifierRequest.promptFile).toBe(path.join(PROMPTS_DIR, "review-prompt.md"));
+    expect(verifierRequest.promptArgs).toMatchObject({
+      TASK_ID: "22",
+      ISSUE_TITLE: ticket.title,
+      ISSUE_BODY: ticket.body,
+      BASE_SHA: "base",
+      ROUND: "1",
+      TARGET_BRANCH: config.integrationBranch,
+      SKILLS_DIR: config.skillsDir,
+      VERIFY_COMMAND: config.verifyCommand,
+    });
+    expect(deps.finalize).toHaveBeenCalledTimes(1);
+    expect(postFlight.at(-1)).toEqual({
+      escalated: true,
+      reason: layer1Decision.reason,
+      verifierApproved: true,
+    });
+  });
+
+  it("logs Layer 2 risk flags and shadow vote while still running System 2 in shadow mode", async () => {
+    const repoPath = makeTempDir();
+    const deps = makeRunnerDeps({
+      runPostFlightGate: vi.fn<DirectRunnerDeps["runPostFlightGate"]>(async () => ({
+        escalated: false,
+        reason: null,
+        riskFlags: [],
+        shadowVote: "ship",
+        shouldRunVerifier: true,
+        layer: 2,
+      })),
+    });
+    const postFlight: PostFlightGateSummary[] = [];
+
+    await runDirectTicket({
+      config: makeConfig(repoPath),
+      ctx: makeContext(),
+      ticket: makeTicket(),
+      deps,
+      onPostFlightGate: (summary) => postFlight.push(summary),
+    });
+
+    expect(deps.runVerifier).toHaveBeenCalledTimes(1);
+    expect(deps.finalize).toHaveBeenCalledTimes(1);
+    expect(postFlight.at(-1)).toEqual({
+      escalated: false,
+      reason: null,
+      riskFlags: [],
+      shadowVote: "ship",
+      verifierApproved: true,
+    });
+  });
+
+  it("ships without a Verifier when non-shadow Layer 2 votes ship", async () => {
+    const repoPath = makeTempDir();
+    const deps = makeRunnerDeps({
+      runPostFlightGate: vi.fn<DirectRunnerDeps["runPostFlightGate"]>(async () => ({
+        escalated: false,
+        reason: null,
+        riskFlags: [],
+        shadowVote: "ship",
+        shouldRunVerifier: false,
+        layer: 2,
+      })),
+    });
+    const postFlight: PostFlightGateSummary[] = [];
+
+    await runDirectTicket({
+      config: makeConfig(repoPath, { triageShadow: false }),
+      ctx: makeContext(),
+      ticket: makeTicket(),
+      deps,
+      onPostFlightGate: (summary) => postFlight.push(summary),
+    });
+
+    expect(deps.runVerifier).not.toHaveBeenCalled();
+    expect(deps.finalize).toHaveBeenCalledTimes(1);
+    expect(postFlight.at(-1)).toEqual({
+      escalated: false,
+      reason: null,
+      riskFlags: [],
+      shadowVote: "ship",
+      verifierApproved: null,
+    });
+  });
+
+  it("warm-resumes the Builder with verifier defects, re-runs DeterministicGate, and re-verifies within maxRounds", async () => {
+    const repoPath = makeTempDir();
+    const config = makeConfig(repoPath, { maxRounds: 3 });
+    const resume = vi.fn<(prompt: string) => Promise<SessionResult>>(async () => ({}));
+    let verifierCalls = 0;
+    const runPostFlightGate = vi.fn<DirectRunnerDeps["runPostFlightGate"]>(
+      async () => layer1Decision,
+    );
+    const runVerifier = vi.fn<DirectRunnerDeps["runVerifier"]>(async () => {
+      verifierCalls++;
+      if (verifierCalls === 1) {
+        return {
+          approved: false,
+          summary: "found blocking defects",
+          issues: ["Fix race in teardown", "Add missing edge test"],
+        };
+      }
+      return { approved: true, summary: "fixed", issues: [] };
+    });
+    const deps = makeRunnerDeps({
+      startSession: vi.fn<DirectRunnerDeps["startSession"]>(async () => ({ resume })),
+      runPostFlightGate,
+      runVerifier,
+    });
+    const telemetry = captureTelemetry();
+    const postFlight: PostFlightGateSummary[] = [];
+
+    await runDirectTicket({
+      config,
+      ctx: makeContext(),
+      ticket: makeTicket(),
+      deps,
+      onTelemetry: telemetry.onTelemetry,
+      onPostFlightGate: (summary) => postFlight.push(summary),
+    });
+
+    expect(deps.startSession).toHaveBeenCalledTimes(1);
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(resume.mock.calls[0]![0]).toContain("Fix race in teardown");
+    expect(resume.mock.calls[0]![0]).toContain("Add missing edge test");
+    expect(deps.runGate).toHaveBeenCalledTimes(2);
+    expect(runPostFlightGate).toHaveBeenCalledTimes(1);
+    expect(runVerifier).toHaveBeenCalledTimes(2);
+    expect(deps.finalize).toHaveBeenCalledTimes(1);
+    expect(telemetry.summaries[0]).toMatchObject({
+      status: "completed",
+      roundsExecuted: 2,
+      deterministicGateFailures: 0,
+    });
+    expect(postFlight.at(-1)).toEqual({
+      escalated: true,
+      reason: layer1Decision.reason,
+      verifierApproved: true,
+    });
+  });
+
+  it("passes deterministic gate retry count into PostFlightGate Layer 1", async () => {
+    const repoPath = makeTempDir();
+    const resume = vi.fn<(prompt: string) => Promise<SessionResult>>(async () => ({}));
+    const runPostFlightGate = vi.fn<DirectRunnerDeps["runPostFlightGate"]>(async () => ({
+      escalated: false,
+      reason: null,
+      riskFlags: [],
+      shadowVote: "ship",
+      shouldRunVerifier: false,
+      layer: 2,
+    }));
+    const deps = makeRunnerDeps({
+      startSession: vi.fn<DirectRunnerDeps["startSession"]>(async () => ({ resume })),
+      runGate: vi
+        .fn<DirectRunnerDeps["runGate"]>()
+        .mockResolvedValueOnce("gate failed once")
+        .mockResolvedValueOnce(null),
+      runPostFlightGate,
+    });
+
+    await runDirectTicket({
+      config: makeConfig(repoPath),
+      ctx: makeContext(),
+      ticket: makeTicket(),
+      deps,
+    });
+
+    expect(runPostFlightGate).toHaveBeenCalledWith(
+      expect.objectContaining({ deterministicGateRetries: 1 }),
+    );
+    expect(deps.finalize).toHaveBeenCalledTimes(1);
+  });
+
+  it("exhausts the shared maxRounds budget when the System 2 Verifier keeps rejecting", async () => {
+    const repoPath = makeTempDir();
+    const config = makeConfig(repoPath, { maxRounds: 2 });
+    const resume = vi.fn<(prompt: string) => Promise<SessionResult>>();
+    resume.mockImplementation(async () => ({ resume }));
+    const runVerifier = vi.fn<DirectRunnerDeps["runVerifier"]>(async () => ({
+      approved: false,
+      summary: "still broken",
+      issues: ["Still broken"],
+    }));
+    const deps = makeRunnerDeps({
+      startSession: vi.fn<DirectRunnerDeps["startSession"]>(async () => ({ resume })),
+      runPostFlightGate: vi.fn<DirectRunnerDeps["runPostFlightGate"]>(async () => layer1Decision),
+      runVerifier,
+    });
+    const telemetry = captureTelemetry();
+
+    await expect(
+      runDirectTicket({
+        config,
+        ctx: makeContext(),
+        ticket: makeTicket(),
+        deps,
+        onTelemetry: telemetry.onTelemetry,
+      }),
+    ).rejects.toThrow(/System 2 verification[\s\S]*within 2 round/i);
+
+    expect(deps.startSession).toHaveBeenCalledTimes(1);
+    expect(resume).toHaveBeenCalledTimes(1);
+    expect(deps.runGate).toHaveBeenCalledTimes(2);
+    expect(runVerifier).toHaveBeenCalledTimes(2);
+    expect(deps.finalize).not.toHaveBeenCalled();
+    expect(telemetry.summaries[0]).toMatchObject({
+      status: "failed",
+      roundsExecuted: 2,
+    });
+  });
+});
+describe("default direct PostFlightGate diff inspection", () => {
+  it("reads git diff stats and sensitive paths for Layer 1 escalation", async () => {
+    const { repo, baseSha } = makeGitRepo();
+    writeFileSync(path.join(repo, "src-auth.ts"), "export const auth = true;\n");
+    git(repo, "add", ".");
+    git(repo, "commit", "-q", "-m", "touch auth");
+
+    const decision = await runDirectPostFlightGate({
+      repoPath: repo,
+      baseSha,
+      ticket: makeTicket(),
+      deterministicGateRetries: 0,
+      config: {
+        escalateDiffLines: 150,
+        escalateDiffFiles: 5,
+        triageModel: null,
+        triageShadow: false,
+      },
+      triageAdapter: null,
+    });
+    expect(decision.escalated).toBe(true);
+    expect(decision.layer).toBe(1);
+    expect(decision.reason).toContain("src-auth.ts");
+    expect(decision.shouldRunVerifier).toBe(true);
   });
 });

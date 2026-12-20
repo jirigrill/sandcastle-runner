@@ -9,8 +9,8 @@ import {
   ModelSpecSchema,
   RUNNER_ROOT,
   expandHomePath,
-  resolveExecutionMode,
 } from "../src/config.js";
+import { resolveExecutionMode } from "../src/mode-router.js";
 import { REQUIRED_SKILLS, formatMissingSkillsWarning } from "../src/run-spec.js";
 
 const tempDirs: string[] = [];
@@ -227,6 +227,12 @@ describe("config & CLI parsing", () => {
       expect(() =>
         parseCliArgs(["--repo", repo, "--spec", "15", "--config", orchestratorCfg]),
       ).toThrow(/Invalid config[\s\S]*ModelSpec/i);
+
+      const triageCfg = path.join(repo, "bad-triage.json");
+      writeFileSync(triageCfg, JSON.stringify({ triageModel: badSpec }));
+      expect(() =>
+        parseCliArgs(["--repo", repo, "--spec", "15", "--config", triageCfg]),
+      ).toThrow(/Invalid config[\s\S]*ModelSpec/i);
     }
   });
 
@@ -249,6 +255,10 @@ describe("config & CLI parsing", () => {
       expect(() =>
         parseCliArgs(["--repo", repo, "--spec", "15", "--dry-run", "--orchestrator", badSpec]),
       ).toThrow(/--orchestrator[\s\S]*ModelSpec/i);
+
+      expect(() =>
+        parseCliArgs(["--repo", repo, "--spec", "15", "--dry-run", "--triage-model", badSpec]),
+      ).toThrow(/--triage-model[\s\S]*ModelSpec/i);
 
       expect(() =>
         parseCliArgs([
@@ -319,11 +329,14 @@ describe("config & CLI parsing", () => {
           builderSpec,
           "--orchestrator",
           verifierSpec,
+          "--triage-model",
+          builderSpec,
           "--verifiers",
           `${verifierSpec},${builderSpec}`,
         ]);
         expect(fromCli.builderModel).toBe(builderSpec);
         expect(fromCli.orchestratorModel).toBe(verifierSpec);
+        expect(fromCli.triageModel).toBe(builderSpec);
         expect(fromCli.verifierModels).toEqual([verifierSpec, builderSpec]);
       }),
       { numRuns: 50 },
@@ -594,13 +607,13 @@ describe("orchestrator model config & CLI", () => {
 });
 
 describe("execution mode config & CLI", () => {
-  it("defaults to worktrees and honors CLI > config > default precedence for --mode and --strict", () => {
+  it("defaults to auto and honors CLI > config > default precedence for --mode and --strict", () => {
     const repo = makeTempRepo();
     const emptyCfg = path.join(repo, "empty.json");
     writeFileSync(emptyCfg, "{}");
 
     const defaults = parseCliArgs(["--repo", repo, "--spec", "15", "--config", emptyCfg]);
-    expect(defaults.mode).toBe("worktrees");
+    expect(defaults.mode).toBe("auto");
 
     const cliDirect = parseCliArgs(["--repo", repo, "--spec", "15", "--mode", "direct"]);
     expect(cliDirect.mode).toBe("direct");
@@ -640,19 +653,111 @@ describe("execution mode config & CLI", () => {
     ).toThrow(/--strict/);
   });
 
-  it("resolves execution mode summaries while keeping worktrees as the direct-less fallback", () => {
-    expect(resolveExecutionMode("direct")).toEqual({
+  it("resolves execution mode summaries for explicit modes", async () => {
+    expect(await resolveExecutionMode({ mode: "direct", tickets: [], triageEnabled: false })).toEqual({
       executionMode: "direct",
       modeReason: "configured mode: direct",
     });
-    expect(resolveExecutionMode("worktrees")).toEqual({
+    expect(await resolveExecutionMode({ mode: "worktrees", tickets: [], triageEnabled: false })).toEqual({
       executionMode: "worktrees",
       modeReason: "configured mode: worktrees",
     });
-    expect(resolveExecutionMode("auto").executionMode).toBe("worktrees");
-    expect(resolveExecutionMode("subagents")).toEqual({
+    expect((await resolveExecutionMode({ mode: "auto", tickets: [], triageEnabled: false })).executionMode).toBe(
+      "direct",
+    );
+    expect(await resolveExecutionMode({ mode: "subagents", tickets: [], triageEnabled: false })).toEqual({
       executionMode: "subagents",
       modeReason: "configured mode: subagents",
     });
+  });
+});
+
+describe("triage and post-flight gate config & CLI", () => {
+  it("defaults triageModel, triageShadow, escalateDiffLines, and escalateDiffFiles", () => {
+    const repo = makeTempRepo();
+    const emptyCfg = path.join(repo, "empty.json");
+    writeFileSync(emptyCfg, "{}");
+
+    const defaults = parseCliArgs(["--repo", repo, "--spec", "15", "--config", emptyCfg]);
+    expect(defaults.triageModel).toBe("opencode-go/claude-haiku-5-5");
+    expect(defaults.triageShadow).toBe(true);
+    expect(defaults.escalateDiffLines).toBe(150);
+    expect(defaults.escalateDiffFiles).toBe(5);
+  });
+
+  it("loads triage settings from config and lets CLI flags override them", () => {
+    const repo = makeTempRepo();
+    const repoCfg = path.join(repo, "sandcastle.config.json");
+    writeFileSync(
+      repoCfg,
+      JSON.stringify({
+        triageModel: "opencode-go/config-triage#low",
+        triageShadow: false,
+        escalateDiffLines: 80,
+        escalateDiffFiles: 3,
+      }),
+    );
+
+    const fromRepo = parseCliArgs(["--repo", repo, "--spec", "15"]);
+    expect(fromRepo.triageModel).toBe("opencode-go/config-triage#low");
+    expect(fromRepo.triageShadow).toBe(false);
+    expect(fromRepo.escalateDiffLines).toBe(80);
+    expect(fromRepo.escalateDiffFiles).toBe(3);
+
+    const overridden = parseCliArgs([
+      "--repo",
+      repo,
+      "--spec",
+      "15",
+      "--triage-model",
+      "opencode-go/cli-triage",
+      "--triage-shadow",
+    ]);
+    expect(overridden.triageModel).toBe("opencode-go/cli-triage");
+    expect(overridden.triageShadow).toBe(true);
+
+    const shadowDisabled = parseCliArgs([
+      "--repo",
+      repo,
+      "--spec",
+      "15",
+      "--no-triage-shadow",
+    ]);
+    expect(shadowDisabled.triageShadow).toBe(false);
+
+    const triageDisabled = parseCliArgs([
+      "--repo",
+      repo,
+      "--spec",
+      "15",
+      "--no-triage",
+      "--triage-model",
+      "opencode-go/cli-triage",
+    ]);
+    expect(triageDisabled.triageModel).toBeNull();
+  });
+
+  it("rejects malformed triageModel values in config and on --triage-model", () => {
+    const repo = makeTempRepo();
+    const badCfg = path.join(repo, "bad-triage.json");
+    writeFileSync(badCfg, JSON.stringify({ triageModel: "not-a-model" }));
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "15", "--config", badCfg]),
+    ).toThrow(/Invalid config[\s\S]*ModelSpec/i);
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "15", "--triage-model", "not-a-model"]),
+    ).toThrow(/--triage-model[\s\S]*ModelSpec/i);
+
+    const badLinesCfg = path.join(repo, "bad-escalate-lines.json");
+    writeFileSync(badLinesCfg, JSON.stringify({ escalateDiffLines: 0 }));
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "15", "--config", badLinesCfg]),
+    ).toThrow(/Invalid config[\s\S]*escalateDiffLines/);
+
+    const badFilesCfg = path.join(repo, "bad-escalate-files.json");
+    writeFileSync(badFilesCfg, JSON.stringify({ escalateDiffFiles: -1 }));
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "15", "--config", badFilesCfg]),
+    ).toThrow(/Invalid config[\s\S]*escalateDiffFiles/);
   });
 });

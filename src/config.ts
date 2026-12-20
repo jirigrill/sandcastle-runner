@@ -19,22 +19,6 @@ export interface ResolvedExecutionMode {
   readonly modeReason: string;
 }
 
-export function resolveExecutionMode(mode: RunnerMode): ResolvedExecutionMode {
-  if (mode === "direct") {
-    return { executionMode: "direct", modeReason: "configured mode: direct" };
-  }
-  if (mode === "subagents") {
-    return { executionMode: "subagents", modeReason: "configured mode: subagents" };
-  }
-  if (mode === "worktrees") {
-    return { executionMode: "worktrees", modeReason: "configured mode: worktrees" };
-  }
-  return {
-    executionMode: "worktrees",
-    modeReason: `configured mode "${mode}" is not yet routed; using worktrees`,
-  };
-}
-
 const MODEL_SPEC_PATTERN = /^[^\s/#]+(?:\/[^\s/#]+)+(?:#[^\s#]+)?$/;
 
 export const ModelSpecSchema = z
@@ -50,6 +34,10 @@ export const SandcastleConfigFileSchema = z
     baseBranch: z.string().min(1).optional(),
     builderModel: ModelSpecSchema.optional(),
     orchestratorModel: ModelSpecSchema.optional(),
+    triageModel: ModelSpecSchema.optional(),
+    triageShadow: z.boolean().optional(),
+    escalateDiffLines: z.number().int().positive().optional(),
+    escalateDiffFiles: z.number().int().positive().optional(),
     verifierModels: z.array(ModelSpecSchema).min(1).optional(),
     prModel: ModelSpecSchema.optional(),
     maxRounds: z.number().int().positive().optional(),
@@ -75,6 +63,10 @@ export interface RunnerDefaults {
   readonly mode: RunnerMode;
   readonly baseBranch: string;
   readonly builderModel: string;
+  readonly triageModel: string;
+  readonly triageShadow: boolean;
+  readonly escalateDiffLines: number;
+  readonly escalateDiffFiles: number;
   readonly verifierModels: readonly string[];
   readonly prModel: string;
   readonly maxRounds: number;
@@ -91,9 +83,13 @@ export interface RunnerDefaults {
 }
 
 export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
-  mode: "worktrees",
+  mode: "auto",
   baseBranch: "main",
   builderModel: "opencode-go/deepseek-v4.1-flash#high",
+  triageModel: "opencode-go/claude-haiku-5-5",
+  triageShadow: true,
+  escalateDiffLines: 150,
+  escalateDiffFiles: 5,
   verifierModels: ["opencode-go/hy4-flash#high", "opencode-go/qwen3.8-flash#xhigh"],
   prModel: "opencode-go/qwen3.8-flash#xhigh",
   maxRounds: 4,

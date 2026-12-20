@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { Output, run } from "@ai-hero/sandcastle";
 import { z } from "zod";
 import { parseCliArgs, type CliConfig } from "./cli.js";
-import { resolveExecutionMode } from "./config.js";
+import { resolveExecutionMode } from "./mode-router.js";
+import { createOpenCodeTriageAdapter } from "./triage.js";
 import {
   createDirectRunnerDeps,
   runDirectTicket,
@@ -34,6 +35,7 @@ import {
   makeSkippedTicketSummary,
   writeRunSummary,
   type FinalIntegrationReviewSummary,
+  type PostFlightGateSummary,
   type RunStatus,
   type TicketRunSummary,
 } from "./run-summary.js";
@@ -437,7 +439,6 @@ export async function finalizeSubagentsSpec(params: {
 async function main(): Promise<void> {
   const runStartedAt = Date.now();
   const config = parseCliArgs(process.argv.slice(2));
-  const { executionMode, modeReason } = resolveExecutionMode(config.mode);
   const ctx =
     config.specFile !== null
       ? loadSpecFile(config.specFile)
@@ -450,6 +451,33 @@ async function main(): Promise<void> {
   if (config.configPath !== null) {
     console.log(`Config: ${config.configPath}`);
   }
+
+  const triageAdapter =
+    config.triageModel !== null
+      ? createOpenCodeTriageAdapter({
+          model: config.triageModel,
+          cwd: config.repoPath,
+          skillsDir: config.skillsDir,
+          allowWeb: config.allowWeb,
+        })
+      : null;
+  const triageTicket =
+    config.ticketNumber !== undefined
+      ? ctx.tickets.find((ticket) => ticket.number === config.ticketNumber)
+      : ctx.tickets.length === 1
+        ? ctx.tickets[0]
+        : undefined;
+  const { executionMode, modeReason } = await resolveExecutionMode({
+    mode: config.mode,
+    tickets: ctx.tickets,
+    ticketNumber: config.ticketNumber,
+    triageEnabled: config.triageModel !== null && !config.dryRun,
+    triageAdapter,
+    triageInput:
+      triageTicket !== undefined
+        ? { issueTitle: triageTicket.title, issueBody: triageTicket.body }
+        : undefined,
+  });
   console.log(
     `Mode: ${executionMode} (${modeReason}) | Builder: ${config.builderModel}${config.builderShellOnly ? " (shell-only)" : " (full-tools)"} | Verifiers: ${config.verifierModels.join(", ")} (timeout ${config.verifierIdleTimeoutSeconds}s)`,
   );
@@ -540,6 +568,7 @@ async function main(): Promise<void> {
     verificationPassed: null,
   };
   let runStatus: RunStatus = "failed";
+  let postFlightGateSummary: PostFlightGateSummary | null = null;
   const recordTicketTelemetry = (summary: TicketRunSummary): void => {
     ticketSummaries.set(summary.ticketNumber, summary);
   };
@@ -559,7 +588,11 @@ async function main(): Promise<void> {
         deps: createDirectRunnerDeps((request) =>
           finalizeDirectTicket({ request, config, finalIntegrationState }),
         ),
+        triageAdapter,
         onTelemetry: recordTicketTelemetry,
+        onPostFlightGate: (summary) => {
+          postFlightGateSummary = summary;
+        },
       });
       runStatus = "success";
       return;
@@ -835,6 +868,7 @@ async function main(): Promise<void> {
       durationMs: Date.now() - runStartedAt,
       tickets: [...ticketSummaries.values()],
       finalIntegrationReview,
+      postFlightGate: postFlightGateSummary,
     });
     writeRunSummary(config.repoPath, summary);
   }

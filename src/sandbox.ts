@@ -17,6 +17,7 @@ export interface CreateAgentOptions {
   readonly allowWeb?: boolean;
   readonly disableSubagents?: boolean;
   readonly orchestrator?: boolean;
+  readonly readOnly?: boolean;
   readonly playwrightCacheDir?: string;
 }
 
@@ -25,6 +26,7 @@ export function buildPermissionMatrix(options?: CreateAgentOptions): Record<stri
   const allowWeb = options?.allowWeb !== false;
   const disableSubagents = options?.disableSubagents === true;
   const orchestrator = options?.orchestrator === true;
+  const readOnly = options?.readOnly === true;
 
   const permission: Record<string, string> = {};
   if (orchestrator) {
@@ -34,6 +36,10 @@ export function buildPermissionMatrix(options?: CreateAgentOptions): Record<stri
     permission.websearch = allowWeb ? "allow" : "deny";
     permission.webfetch = allowWeb ? "allow" : "deny";
     return permission;
+  }
+  if (readOnly) {
+    permission.edit = "deny";
+    permission.task = "deny";
   }
   if (shellOnly) {
     permission["*"] = "deny";
