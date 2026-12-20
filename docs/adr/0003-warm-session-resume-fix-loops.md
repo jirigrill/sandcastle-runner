@@ -9,4 +9,4 @@ Every cold OpenCode session re-reads `AGENTS.md`, `CODING_STANDARDS.md`, the Spe
 ## Consequences
 
 - Fix rounds share the `maxRounds` budget with the initial pass.
-- Verified on throwaway branch `prototype/seatbelt-resume-and-subagents` (`342bd4e`): `RunResult.resume()` preserved the exact `sessionId` and Turn 1 memory across Seatbelt invocations with `XDG_DATA_HOME` mounted RW and `--standalone --archived` enabled.
+- Verified empirically on macOS Seatbelt with `opencode-go/claude-haiku-5-5`: `RunResult.resume()` preserved the exact `sessionId` and Turn 1 memory across Seatbelt invocations with `XDG_DATA_HOME` mounted RW and `--standalone --archived` enabled.
