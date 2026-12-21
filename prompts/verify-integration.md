@@ -28,21 +28,19 @@ Do NOT edit files or create commits.
 
 # REVIEW PROCESS
 
-Read `AGENTS.md`, `CODING_STANDARDS.md`, `GLOSSARY.md`, and `{{SKILLS_DIR}}/code-review/SKILL.md`.
-Inspect the full diff (`git diff {{BASE_BRANCH}}..HEAD`) and surrounding callers for blocking defects.
+Read `AGENTS.md`, `CODING_STANDARDS.md`, `GLOSSARY.md`, any relevant ADRs, and `{{SKILLS_DIR}}/code-review/SKILL.md` (when present).
+Inspect the full diff on demand (`git diff {{BASE_BRANCH}}..HEAD`) and surrounding callers for blocking defects.
 
-## Mandatory 4-Point Anti-Shortcut Checklist
+## Review Focus
 
-1. **Fixture & asset authenticity:** Reject fabricated/hardcoded API fixtures, synthetic or near-silent audio/media assets, or placeholder stubs masquerading as real integrations.
-2. **`CODING_STANDARDS.md` property-test coverage:** Verify structure-aware `fast-check` property-based tests exist where invariants apply and actually exercise non-trivial branches (not vacuous/empty inputs).
-3. **Boot / initial-state symmetry:** Check cold boot vs warm state transitions, initialization defaults, and teardown/cleanup symmetry (timers, listeners, abort controllers, temp files).
-4. **UTC rollover, staleness & 5xx negative-caching:** Trace midnight UTC vs local date rollovers, upstream publication lag/staleness, and non-2xx/404/5xx responses so transient failures never poison caches or leak resources.
+{{REVIEW_FOCUS}}
 
 ## Staff+ Adversarial Discipline
 
-- Report ONLY concrete, blocking defects (no style nitpicks or filler).
-- Verify every finding against actual callers, types, and tests before reporting.
-- Include `file:line`, concrete trigger -> failure trace, and minimal safe fix for every issue.
+1. **No Filler / No Lint:** Report ONLY concrete, blocking defects (no style nitpicks or filler).
+2. **Verify Before Claiming (Self-Falsification):** Confirm every candidate defect against actual callers, types, and tests before reporting; drop any finding without a verified `trigger -> failure` trace.
+3. **Minimality & Smallest Clean Diff:** Flag dead code, duplicated logic, leaky abstractions, or speculative scaffolding not required by the ticket/spec.
+4. **Concrete Failure Trace:** Include exact `file:line`, concrete `trigger -> failure` sequence, and minimal safe fix for every issue.
 
 # OUTPUT FORMAT
 
