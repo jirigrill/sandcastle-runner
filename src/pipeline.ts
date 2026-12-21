@@ -6,7 +6,7 @@ import {
   type ExecResult, type PreparedBranch, detectCompletedTickets, execCmd, execShell,
   getDiffStat, mustExec, prepareBranch, pushBranch, runDeterministicGate,
 } from "./git.js";
-import { loadPrompt } from "./prompts.js";
+import { getVerifyReviewFocus, loadPrompt } from "./prompts.js";
 import { type AgentRunner, type BuilderSession, createSandcastleRunner } from "./runner.js";
 import { type RunSummary, type TicketRunSummary, type VerifyPhaseSummary, buildRunSummary } from "./run-summary.js";
 import { type SpecContext, type TicketNode, formatClosesFooter, selectTargetTickets } from "./spec.js";
@@ -129,6 +129,7 @@ async function runVerifyPhase(
       SPEC_NUMBER: String(spec.specNumber), SPEC_TITLE: spec.specTitle, SPEC_BODY: spec.specBody,
       TICKETS_SUMMARY: ticketsSummary, INTEGRATION_BRANCH: branch, BASE_BRANCH: config.baseBranch,
       COMMITS: commits, DIFF_STAT: diffStat, SKILLS_DIR: config.skillsDir,
+      REVIEW_FOCUS: getVerifyReviewFocus("single"),
     }));
     if (verdict.approved && verdict.issues.length === 0) {
       return {
