@@ -634,4 +634,35 @@ describe("runSpecCli", () => {
     release();
     expect(fakeChild.kill).toHaveBeenCalledTimes(1);
   });
+
+  it("scopes Round 2+ verifier prompts to the fix diff and prior blocking issues", async () => {
+    const capturedPrompts: { name: string; prompt: string }[] = [];
+    const { deps, runner } = makeHarness();
+    vi.mocked(runner.runVerifier).mockImplementation(async (name, prompt) => {
+      capturedPrompts.push({ name, prompt });
+      if (name.includes("round-1-correctness")) {
+        return { approved: false, summary: "Found boot issue", issues: ["boot timeout missing"] };
+      }
+      return { approved: true, summary: "LGTM", issues: [] };
+    });
+
+    const cfg = makeConfig({ noPr: true });
+    const spec = makeSpec([makeTicket(31), makeTicket(32)]);
+    const result = await runPipeline(cfg, spec, deps);
+
+    expect(result.status).toBe("success");
+    const r1 = capturedPrompts.filter((p) => p.name.includes("round-1-"));
+    const r2 = capturedPrompts.filter((p) => p.name.includes("round-2-"));
+    expect(r1).toHaveLength(2);
+    expect(r2).toHaveLength(2);
+    for (const entry of r1) {
+      expect(entry.prompt).toContain("git diff main..HEAD");
+      expect(entry.prompt).not.toContain("Prior Round Blocking Issues");
+    }
+    for (const entry of r2) {
+      expect(entry.prompt).toContain("Re-review Round 2 of 3");
+      expect(entry.prompt).toContain("git diff sha-3..HEAD");
+      expect(entry.prompt).toContain("[correctness] boot timeout missing");
+    }
+  });
 });

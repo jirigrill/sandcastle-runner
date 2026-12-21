@@ -7,7 +7,9 @@ import {
   type ExecResult, type PreparedBranch, detectCompletedTickets, execCmd, execShell,
   getDiffStat, mustExec, parseDiffStatChangedLines, prepareBranch, pushBranch, runDeterministicGate,
 } from "./git.js";
-import { type VerifyLens, getVerifyReviewFocus, loadPrompt } from "./prompts.js";
+import {
+  type VerifyLens, type VerifyRoundContext, formatVerifyRoundScope, getVerifyReviewFocus, loadPrompt,
+} from "./prompts.js";
 import { type AgentRunner, type BuilderSession, createSandcastleRunner } from "./runner.js";
 import {
   type RunSummary, type TicketRunSummary, type VerifyLensSummary, type VerifyPhaseSummary, buildRunSummary,
@@ -160,6 +162,7 @@ async function runVerifyPhase(
   let session = initialSession;
   const ticketsSummary = targetTickets.map((t) => `### Ticket #${t.number}: ${t.title}\n${t.body}`).join("\n\n");
   let activeMode: ActiveVerifyMode | null = null;
+  let priorRoundContext: VerifyRoundContext | null = null;
 
   for (let round = 1; round <= config.maxVerifyRounds; round++) {
     const [commits, diffStat] = await Promise.all([
@@ -172,6 +175,7 @@ async function runVerifyPhase(
       SPEC_NUMBER: String(spec.specNumber), SPEC_TITLE: spec.specTitle, SPEC_BODY: spec.specBody,
       TICKETS_SUMMARY: ticketsSummary, INTEGRATION_BRANCH: branch, BASE_BRANCH: config.baseBranch,
       COMMITS: commits, DIFF_STAT: diffStat, SKILLS_DIR: config.skillsDir,
+      ROUND_SCOPE: formatVerifyRoundScope(round, config.maxVerifyRounds, config.baseBranch, priorRoundContext),
     };
 
     const lensResults = await Promise.all(
@@ -253,6 +257,7 @@ async function runVerifyPhase(
     if (gate.error !== null) {
       return { verifyPhase: failedVerifyPhase, error: `Fix round ${round} exhausted gate retries: ${gate.error}` };
     }
+    priorRoundContext = { preFixSha, issues: mergedIssues };
   }
 
   throw new Error("Verify phase failed.");

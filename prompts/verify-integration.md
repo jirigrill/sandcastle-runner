@@ -29,7 +29,8 @@ Do NOT edit files or create commits.
 # REVIEW PROCESS
 
 Read `AGENTS.md`, `CODING_STANDARDS.md`, `GLOSSARY.md`, any relevant ADRs, and `{{SKILLS_DIR}}/code-review/SKILL.md` (when present).
-Inspect the full diff on demand (`git diff {{BASE_BRANCH}}..HEAD`) and surrounding callers for blocking defects.
+
+{{ROUND_SCOPE}}
 
 ## Review Focus
 

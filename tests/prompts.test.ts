@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
-import { getVerifyReviewFocus, loadPrompt, renderTemplate, type VerifyLens } from "../src/prompts.js";
+import {
+  formatVerifyRoundScope, getVerifyReviewFocus, loadPrompt, renderTemplate, type VerifyLens,
+} from "../src/prompts.js";
 
 const tempDirs: string[] = [];
 
@@ -116,6 +118,7 @@ describe("verify-integration template and getVerifyReviewFocus", () => {
     COMMITS: "abc1234 feat: add verifierMode",
     DIFF_STAT: "src/config.ts | 10 +++++++---",
     SKILLS_DIR: "/tmp/skills",
+    ROUND_SCOPE: formatVerifyRoundScope(1, 3, "main", null),
   };
 
   const lenses: readonly VerifyLens[] = ["single", "correctness", "quality"];
@@ -183,5 +186,20 @@ describe("verify-integration template and getVerifyReviewFocus", () => {
     expect(() => loadPrompt("verify-integration", baseVars)).toThrow(
       /Unresolved prompt placeholder.*\{\{REVIEW_FOCUS\}\}/,
     );
+  });
+
+  it("scopes Round 1 to full diff and Round 2+ to fix diff plus prior blocking issues", () => {
+    const r1 = formatVerifyRoundScope(1, 3, "main", null);
+    expect(r1).toContain("git diff main..HEAD");
+    expect(r1).not.toContain("Prior Round Blocking Issues");
+
+    const r2 = formatVerifyRoundScope(2, 3, "main", {
+      preFixSha: "deadbeef",
+      issues: ["[correctness] missing timeout on boot", "[quality] vacuous mock"],
+    });
+    expect(r2).toContain("Re-review Round 2 of 3");
+    expect(r2).toContain("git diff deadbeef..HEAD");
+    expect(r2).toContain("1. [correctness] missing timeout on boot");
+    expect(r2).toContain("2. [quality] vacuous mock");
   });
 });
