@@ -91,6 +91,16 @@ export function resolveXdgDataHomeMount(env: NodeJS.ProcessEnv = process.env): {
   return raw ? { hostPath: raw, sandboxPath: raw } : null;
 }
 
+export function resolvePnpmLockDir(
+  platform: NodeJS.Platform = process.platform,
+  uid: number | null = process.getuid?.() ?? null,
+  fallbackTmpDir: string = tmpdir(),
+): string | null {
+  if (uid === null) return null;
+  const baseDir = platform === "darwin" ? "/private/tmp" : fallbackTmpDir;
+  return path.join(baseDir, `pnpm-store-operation-locks-${uid}`);
+}
+
 export function buildAgentEnv(
   opencodeConfigContent: string,
   env: NodeJS.ProcessEnv = process.env,
@@ -133,9 +143,8 @@ function createRunnerSandbox(skillsDir: string, authPath: string, seatbeltFn: ty
     mkdirSync(xdgMount.hostPath, { recursive: true });
     mounts.push(xdgMount);
   }
-  const uid = process.getuid?.();
-  if (uid !== undefined) {
-    const lockDir = `/private/tmp/pnpm-store-operation-locks-${uid}`;
+  const lockDir = resolvePnpmLockDir();
+  if (lockDir) {
     mkdirSync(lockDir, { recursive: true });
     mounts.push({ hostPath: lockDir, sandboxPath: lockDir });
   }

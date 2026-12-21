@@ -9,6 +9,7 @@ import {
   buildBuilderConfigContent,
   buildVerifierConfigContent,
   createSandcastleRunner,
+  resolvePnpmLockDir,
   resolveXdgDataHomeMount,
   withTransientRetry,
 } from "../src/runner.js";
@@ -96,6 +97,12 @@ describe("XDG_DATA_HOME forwarding and mount resolution", () => {
     });
     expect(existsSync(nonExistent)).toBe(false);
   });
+
+  it("resolves pnpm lock dir to /private/tmp on macOS and fallback tmpdir on Linux", () => {
+    expect(resolvePnpmLockDir("darwin", 501, "/tmp")).toBe("/private/tmp/pnpm-store-operation-locks-501");
+    expect(resolvePnpmLockDir("linux", 1001, "/tmp")).toBe("/tmp/pnpm-store-operation-locks-1001");
+    expect(resolvePnpmLockDir("linux", null, "/tmp")).toBeNull();
+  });
 });
 
 describe("withTransientRetry", () => {
@@ -156,6 +163,7 @@ describe("createSandcastleRunner adapter", () => {
         skillsDir: "/tmp/skills",
       },
       {
+        env: {},
         exportAuthPath: () => "/tmp/auth-export.json",
         opencodeFn: ((model: string, options?: unknown) => {
           opencodeCalls.push({ model, options });
