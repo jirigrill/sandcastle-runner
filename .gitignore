@@ -1,5 +1,6 @@
 node_modules/
 .sandcastle/
+.scratch/
 .env
 .env.*
 *.log
