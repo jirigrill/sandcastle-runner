@@ -8,20 +8,44 @@ Thin TypeScript AFK wrapper built on [`@ai-hero/sandcastle`](https://github.com/
 
 ```mermaid
 flowchart TD
-    Start["Load GitHub Spec / Issue or --spec-file JSON (topo-sorted)"] --> Prep["Prepare integration/spec-<N> from baseBranch (resume or --fresh)"]
-    Prep --> Build["Build Phase: single warm Builder session across tickets 1..N (resume() per ticket)"]
-    Build --> Gate{"Host DeterministicGate: clean git (ignoring .sandcastle/), HEAD ahead, lockfile-gated pnpm install, verifyCommand"}
-    Gate -->|Fail & retries left| Build
-    Gate -->|Exhausted| Fail["Emit run-summary.json & exit 1"]
+    Start["Load GitHub Spec, Issue, or --spec-file JSON"] --> Prep["Prepare integration/spec-N from baseBranch"]
+    Prep --> Build["Build Phase: warm Builder session across tickets 1..N"]
+    Build --> Gate{"Host DeterministicGate: clean git, HEAD ahead, verifyCommand"}
+    Gate -->|Fail, retries left| Build
+    Gate -->|Exhausted| Fail["Emit run-summary.json and exit 1"]
     Gate -->|Pass| NextTicket{"More tickets?"}
     NextTicket -->|Yes| Build
-    NextTicket -->|No| Verify["Verify Phase: cold read-only cross-family Verifier on baseSha..HEAD (single or parallel lenses, Output.object)"]
-    Verify -->|Blocking issues & rounds left| Fix["Warm-resume Builder with structured issues + DeterministicGate"]
+    NextTicket -->|No| Verify["Verify Phase: cold read-only Verifier on baseSha..HEAD"]
+    Verify -->|Issues found, rounds left| Fix["Warm-resume Builder with issues and DeterministicGate"]
     Fix --> Verify
     Verify -->|Exhausted| Fail
-    Verify -->|"Approved (0 issues)"| FinalVerify["Finalize Phase: host verifyCommand + optional pnpm test:e2e"]
-    FinalVerify --> PR["If !noPr: push branch, generate PR body via verifierModel, open/update & mark Ready (Draft if --ticket)"]
-    PR --> Summary["Emit .sandcastle/logs/run-summary.json & exit 0"]
+    Verify -->|Approved, 0 issues| FinalVerify["Finalize Phase: host verifyCommand and optional test:e2e"]
+    FinalVerify --> PR["If PR enabled: push branch, generate PR body, open/update PR"]
+    PR --> Summary["Emit .sandcastle/logs/run-summary.json and exit 0"]
+```
+
+## How macOS Seatbelt Is Used
+
+When `sandcastle-runner` runs OpenCode unattended (`--auto`), every AI agent session (Builder, Verifier, and PR body generator) executes inside a **macOS Seatbelt sandbox**. Seatbelt acts as an OS-level cage: the agent can read and write inside your target repository (plus explicit auth, skills, and cache mounts), while macOS blocks it from touching anything else on your machine (other repos, `~/.ssh`, personal files). The outer `sandcastle-runner` orchestrator stays on the host to manage git branches, run verification gates, push commits, and open the GitHub PR.
+
+```mermaid
+flowchart LR
+    subgraph Host["Your Mac (Host)"]
+        Runner["sandcastle-runner: git, DeterministicGate, gh PR"]
+        Blocked["Blocked: ~/.ssh, other repos, personal files"]
+    end
+
+    subgraph Sandbox["macOS Seatbelt Sandbox"]
+        Agent["OpenCode Agents: Builder, Verifier, PR Body"]
+    end
+
+    Repo["Target Repository"]
+    Mounts["Mounted Paths: auth RO, skills RO, Playwright cache RO, XDG and pnpm locks RW"]
+
+    Runner -->|launches| Sandbox
+    Agent <-->|read and write| Repo
+    Agent <-->|scoped access| Mounts
+    Sandbox -.->|denied by macOS| Blocked
 ```
 
 ## Quick Setup
