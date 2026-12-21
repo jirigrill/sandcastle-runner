@@ -1,6 +1,6 @@
 # Sandcastle Runner — Agent Guide
 
-Thin TypeScript AFK orchestrator (~1,000 LOC across 9 `src/` modules) built on `@ai-hero/sandcastle` that executes GitHub Spec, standalone issue, or offline local Spec JSON task graphs sequentially using a unified **Build → Verify → Finalize** loop in OpenCode inside macOS Seatbelt sandboxes.
+Thin TypeScript AFK orchestrator (~1,400 LOC across 9 `src/` modules) built on `@ai-hero/sandcastle` that executes GitHub Spec, standalone issue, or offline local Spec JSON task graphs sequentially using a unified **Build → Verify → Finalize** loop in OpenCode inside macOS Seatbelt sandboxes.
 
 ## Verification
 

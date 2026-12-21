@@ -49,10 +49,11 @@ pnpm --dir <sandcastle-runner-path> run:spec -- --repo <target-repo-path> --spec
 - Pass `--ticket <M>` only when running a single sub-issue of a multi-ticket
   spec (keeps any opened PR as Draft on multi-ticket Specs).
 - Forward extra CLI flags (`--builder <ModelSpec>`, `--verifier <ModelSpec>`,
-  `--verify-command <cmd>`, `--base-branch <branch>`, `--no-pr`, `--dry-run`,
-  `--fresh`, `--config <path>`) only when the user asks for them. Other
-  settings (`maxVerifyRounds`, `maxGateRetries`, `idleTimeoutSeconds`,
-  `allowWeb`, `builderShellOnly`, `skillsDir`) live in `sandcastle.config.json`.
+  `--verifier-mode <auto|single|parallel>`, `--verify-command <cmd>`,
+  `--base-branch <branch>`, `--no-pr`, `--dry-run`, `--fresh`,
+  `--config <path>`) only when the user asks for them. Other settings
+  (`maxVerifyRounds`, `maxGateRetries`, `idleTimeoutSeconds`, `allowWeb`,
+  `builderShellOnly`, `skillsDir`) live in `sandcastle.config.json`.
 - Run the command in the background (with a long timeout, e.g. 30 min, if your
   harness supports one). Do not duplicate stdout via `tee` if the harness
   already captures background task output to a log file.
@@ -63,9 +64,10 @@ pnpm --dir <sandcastle-runner-path> run:spec -- --repo <target-repo-path> --spec
   rounds, and PR URL): the background command's captured log.
 - **Run summary**: `<target-repo>/.sandcastle/logs/run-summary.json` — formatted
   JSON written at the end of every non-dry-run Spec run (success or failure)
-  with `spec`, active `config` snapshot, `status`, `durationMs`, `error`,
-  `prUrl`, per-ticket `status`/`durationMs`/`gateRetries`, and `verifyPhase`
-  (`rounds`, `approved`, `blockingIssuesRemaining`).
+  with `spec`, active `config` snapshot (including `verifierMode`), `status`,
+  `durationMs`, `error`, `prUrl`, per-ticket `status`/`durationMs`/
+  `gateRetries`, and `verifyPhase` (`rounds`, `approved`,
+  `blockingIssuesRemaining`, `mode`, `lenses`).
 - **Deterministic gate failure log**:
   `<target-repo>/.sandcastle/logs/deterministic-gate-failure.log` — full output
   persisted when gate failure feedback exceeds 8 KB.

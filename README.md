@@ -1,6 +1,6 @@
 # sandcastle-runner
 
-Thin TypeScript AFK wrapper (~1,000 LOC across 9 `src/` modules) built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that executes a GitHub Spec, standalone issue, or offline local Spec JSON task graph sequentially using a unified **Build → Verify → Finalize** loop in OpenCode inside macOS Seatbelt sandboxes.
+Thin TypeScript AFK wrapper (~1,400 LOC across 9 `src/` modules) built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that executes a GitHub Spec, standalone issue, or offline local Spec JSON task graph sequentially using a unified **Build → Verify → Finalize** loop in OpenCode inside macOS Seatbelt sandboxes.
 
 > **Current limitation:** `sandcastle-runner` currently supports **OpenCode models only** (via the `opencode` CLI) and requires **macOS** (Seatbelt sandbox).
 
@@ -15,7 +15,7 @@ flowchart TD
     Gate -->|Exhausted| Fail["Emit run-summary.json & exit 1"]
     Gate -->|Pass| NextTicket{"More tickets?"}
     NextTicket -->|Yes| Build
-    NextTicket -->|No| Verify["Verify Phase: cold read-only cross-family Verifier on baseSha..HEAD (Output.object)"]
+    NextTicket -->|No| Verify["Verify Phase: cold read-only cross-family Verifier on baseSha..HEAD (single or parallel lenses, Output.object)"]
     Verify -->|Blocking issues & rounds left| Fix["Warm-resume Builder with structured issues + DeterministicGate"]
     Fix --> Verify
     Verify -->|Exhausted| Fail
@@ -55,7 +55,7 @@ pnpm verify
 
 ## Configuration (`sandcastle.config.json`)
 
-All 10 user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.config.json). You can place a `sandcastle.config.json` in your target repository root (with only the fields you want to override) or pass `--config <path>`.
+All 11 user-adjustable parameters live in [`sandcastle.config.json`](./sandcastle.config.json). You can place a `sandcastle.config.json` in your target repository root (with only the fields you want to override) or pass `--config <path>`.
 
 **Precedence (highest wins):**
 1. CLI flags
@@ -68,6 +68,7 @@ All 10 user-adjustable parameters live in [`sandcastle.config.json`](./sandcastl
 | `baseBranch` | `--base-branch <branch>` | `"main"` | Base branch used to create/compare `integration/spec-<N>` |
 | `builderModel` | `--builder <ModelSpec>` | `"opencode-go/deepseek-v4.1-flash#high"` | OpenCode `ModelSpec` (`provider/model[#effort]`) for Builder |
 | `verifierModel` | `--verifier <ModelSpec>` | `"opencode-go/qwen3.8-flash#xhigh"` | OpenCode `ModelSpec` for post-integration Verifier and PR body |
+| `verifierMode` | `--verifier-mode <auto\|single\|parallel>` | `"auto"` | Adaptive Verifier mode: `"auto"` (parallel `correctness` + `quality` lenses for multi-ticket or >1,000-line diffs, else `"single"`), `"single"`, or `"parallel"` |
 | `verifyCommand` | `--verify-command <cmd>` | `"pnpm verify"` | Shell command run via `sh -lc` in `DeterministicGate` and Finalize |
 | `maxVerifyRounds` | — | `3` | Max cold Verifier ↔ warm Builder fix rounds |
 | `maxGateRetries` | — | `3` | Max warm Builder retries per `DeterministicGate` failure |
@@ -76,13 +77,14 @@ All 10 user-adjustable parameters live in [`sandcastle.config.json`](./sandcastl
 | `builderShellOnly` | — | `true` | Restrict Builder to `shell` (+ web tools when `allowWeb: true`), denying `edit`/`task` |
 | `skillsDir` | — | `"~/.agents/skills"` | Host directory mounted read-only into sandboxes for agent skills |
 
-## CLI Flags (11 Flags)
+## CLI Flags
 
 - `--repo <path>` — target Git repository path (default: current directory)
 - `--spec <N>` | `--issue <N>` | `--spec-file <path>` — target Spec/issue (mutually exclusive; one is required; `--spec-file` implies `--no-pr` and skips all `gh` calls)
 - `--ticket <N>` — run only a single ticket from the Spec and leave any PR as Draft
 - `--builder <ModelSpec>` — override `builderModel`
 - `--verifier <ModelSpec>` — override `verifierModel`
+- `--verifier-mode <auto|single|parallel>` — override `verifierMode`
 - `--verify-command <cmd>` — override `verifyCommand`
 - `--base-branch <branch>` — override `baseBranch`
 - `--no-pr` — skip pushing and creating/updating the GitHub PR
@@ -134,5 +136,5 @@ pnpm run:spec -- --repo /path/to/repo --spec 30 --verify-command "npm test"
 
 ## Run Telemetry & Isolated OpenCode Data
 
-- Every non-dry-run Spec execution writes `.sandcastle/logs/run-summary.json` (formatted JSON), including on failure. It records `spec`, the active `config` snapshot (`builderModel`, `verifierModel`, `verifyCommand`, `allowWeb`, `maxVerifyRounds`, `maxGateRetries`), `status`, `durationMs`, `error`, `prUrl`, per-`Ticket` status (`completed` / `failed` / `skipped`) and `gateRetries`, and `verifyPhase` (`rounds`, `approved`, `blockingIssuesRemaining`).
+- Every non-dry-run Spec execution writes `.sandcastle/logs/run-summary.json` (formatted JSON), including on failure. It records `spec`, the active `config` snapshot (`builderModel`, `verifierModel`, `verifierMode`, `verifyCommand`, `allowWeb`, `maxVerifyRounds`, `maxGateRetries`), `status`, `durationMs`, `error`, `prUrl`, per-`Ticket` status (`completed` / `failed` / `skipped`) and `gateRetries`, and `verifyPhase` (`rounds`, `approved`, `blockingIssuesRemaining`, `mode`, `lenses`).
 - When `XDG_DATA_HOME` is set on the host, the directory is created if needed, mounted read-write into the Seatbelt sandbox, and forwarded as `XDG_DATA_HOME` alongside `XDG_CACHE_HOME`, `npm_config_store_dir`, and `npm_config_cache` inside it. When unset, no extra mount or env var is added.
