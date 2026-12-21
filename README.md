@@ -1,6 +1,6 @@
 # sandcastle-runner
 
-Thin TypeScript AFK wrapper (~1,400 LOC across 9 `src/` modules) built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that executes a GitHub Spec, standalone issue, or offline local Spec JSON task graph sequentially using a unified **Build → Verify → Finalize** loop in OpenCode inside macOS Seatbelt sandboxes.
+Thin TypeScript AFK wrapper built on [`@ai-hero/sandcastle`](https://github.com/mattpocock/sandcastle) that executes a GitHub Spec, standalone issue, or offline local Spec JSON task graph sequentially using a unified **Build → Verify → Finalize** loop in OpenCode inside macOS Seatbelt sandboxes.
 
 > **Current limitation:** `sandcastle-runner` currently supports **OpenCode models only** (via the `opencode` CLI) and requires **macOS** (Seatbelt sandbox).
 
@@ -19,7 +19,7 @@ flowchart TD
     Verify -->|Blocking issues & rounds left| Fix["Warm-resume Builder with structured issues + DeterministicGate"]
     Fix --> Verify
     Verify -->|Exhausted| Fail
-    Verify -->|Approved (0 issues)| FinalVerify["Finalize Phase: host verifyCommand + optional pnpm test:e2e"]
+    Verify -->|"Approved (0 issues)"| FinalVerify["Finalize Phase: host verifyCommand + optional pnpm test:e2e"]
     FinalVerify --> PR["If !noPr: push branch, generate PR body via verifierModel, open/update & mark Ready (Draft if --ticket)"]
     PR --> Summary["Emit .sandcastle/logs/run-summary.json & exit 0"]
 ```
