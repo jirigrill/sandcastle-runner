@@ -131,12 +131,28 @@ async function runVerifyPhase(
       COMMITS: commits, DIFF_STAT: diffStat, SKILLS_DIR: config.skillsDir,
     }));
     if (verdict.approved && verdict.issues.length === 0) {
-      return { verifyPhase: { rounds: round, approved: true, blockingIssuesRemaining: 0 }, error: null };
+      return {
+        verifyPhase: {
+          rounds: round,
+          approved: true,
+          blockingIssuesRemaining: 0,
+          mode: "single",
+          lenses: [{ name: "single", approved: true, blockingIssuesCount: 0 }],
+        },
+        error: null,
+      };
     }
     const issues = verdict.issues.length > 0 ? verdict.issues : [verdict.summary || "Verifier rejected without issues."];
+    const failedVerifyPhase: VerifyPhaseSummary = {
+      rounds: round,
+      approved: false,
+      blockingIssuesRemaining: issues.length,
+      mode: "single",
+      lenses: [{ name: "single", approved: false, blockingIssuesCount: issues.length }],
+    };
     if (round >= config.maxVerifyRounds) {
       return {
-        verifyPhase: { rounds: round, approved: false, blockingIssuesRemaining: issues.length },
+        verifyPhase: failedVerifyPhase,
         error: `Verify phase exhausted after ${round} round(s) with ${issues.length} blocking issue(s).`,
       };
     }
@@ -152,10 +168,19 @@ async function runVerifyPhase(
     const gate = await runGateWithRetries(ctx, preFixSha, session);
     session = gate.session;
     if (gate.error !== null) {
-      return { verifyPhase: { rounds: round, approved: false, blockingIssuesRemaining: issues.length }, error: `Fix round ${round} exhausted gate retries: ${gate.error}` };
+      return { verifyPhase: failedVerifyPhase, error: `Fix round ${round} exhausted gate retries: ${gate.error}` };
     }
   }
-  return { verifyPhase: { rounds: config.maxVerifyRounds, approved: false, blockingIssuesRemaining: 1 }, error: "Verify phase failed." };
+  return {
+    verifyPhase: {
+      rounds: config.maxVerifyRounds,
+      approved: false,
+      blockingIssuesRemaining: 1,
+      mode: "single",
+      lenses: [{ name: "single", approved: false, blockingIssuesCount: 1 }],
+    },
+    error: "Verify phase failed.",
+  };
 }
 
 async function mustGh(deps: PipelineDeps, args: readonly string[], cwd: string): Promise<string> {
@@ -233,8 +258,8 @@ export async function runPipeline(config: CliConfig, spec: SpecContext, override
   return buildRunSummary({
     spec: { number: spec.specNumber, title: spec.specTitle, url: spec.specUrl, repoSlug: spec.repoSlug, isStandalone: spec.isStandalone },
     config: {
-      builderModel: config.builderModel, verifierModel: config.verifierModel, verifyCommand: config.verifyCommand,
-      allowWeb: config.allowWeb, maxVerifyRounds: config.maxVerifyRounds, maxGateRetries: config.maxGateRetries,
+      builderModel: config.builderModel, verifierModel: config.verifierModel, verifierMode: config.verifierMode,
+      verifyCommand: config.verifyCommand, allowWeb: config.allowWeb, maxVerifyRounds: config.maxVerifyRounds, maxGateRetries: config.maxGateRetries,
     },
     status: error === null ? "success" : "failed",
     durationMs: Date.now() - startedAt,

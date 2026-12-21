@@ -1,10 +1,12 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import fc from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   RUN_SUMMARY_FILENAME,
   SANDCASTLE_LOGS_SUBDIR,
+  type VerifyLensSummary,
   buildRunSummary,
   writeRunSummary,
 } from "../src/run-summary.js";
@@ -34,6 +36,7 @@ const BASE_SPEC = {
 const BASE_CONFIG = {
   builderModel: "opencode-go/deepseek-v4.1-flash#high",
   verifierModel: "opencode-go/qwen3.8-flash#xhigh",
+  verifierMode: "auto",
   verifyCommand: "pnpm verify",
   allowWeb: true,
   maxVerifyRounds: 3,
@@ -53,7 +56,13 @@ describe("run-summary", () => {
         { ticketNumber: 32, title: "Pipeline", status: "completed", durationMs: 5000.2, gateRetries: 1 },
         { ticketNumber: 31, title: "Core", status: "completed", durationMs: 4000.8, gateRetries: 0 },
       ],
-      verifyPhase: { rounds: 1, approved: true, blockingIssuesRemaining: 0 },
+      verifyPhase: {
+        rounds: 1,
+        approved: true,
+        blockingIssuesRemaining: 0,
+        mode: "single",
+        lenses: [{ name: "single", approved: true, blockingIssuesCount: 0 }],
+      },
     });
 
     const outPath = writeRunSummary(repo, summary);
@@ -66,8 +75,60 @@ describe("run-summary", () => {
     expect(parsed.durationMs).toBe(12_346);
     expect(parsed.error).toBeNull();
     expect(parsed.prUrl).toBe("https://github.com/owner/repo/pull/99");
+    expect(parsed.config.verifierMode).toBe("auto");
     expect(parsed.tickets.map((t: { ticketNumber: number }) => t.ticketNumber)).toEqual([31, 32]);
-    expect(parsed.verifyPhase).toEqual({ rounds: 1, approved: true, blockingIssuesRemaining: 0 });
+    expect(parsed.verifyPhase).toEqual({
+      rounds: 1,
+      approved: true,
+      blockingIssuesRemaining: 0,
+      mode: "single",
+      lenses: [{ name: "single", approved: true, blockingIssuesCount: 0 }],
+    });
+  });
+
+  it("defensively clones verifyPhase.lenses and preserves parallel per-lens telemetry (PBT)", () => {
+    const lensArb = fc.record({
+      name: fc.constantFrom("single" as const, "correctness" as const, "quality" as const),
+      approved: fc.boolean(),
+      blockingIssuesCount: fc.nat({ max: 20 }),
+    });
+
+    fc.assert(
+      fc.property(
+        fc.constantFrom("auto" as const, "single" as const, "parallel" as const),
+        fc.constantFrom("single" as const, "parallel" as const),
+        fc.array(lensArb, { minLength: 1, maxLength: 3 }),
+        (verifierMode, mode, lenses) => {
+          const inputLenses: VerifyLensSummary[] = lenses.map((l) => ({ ...l }));
+          const expected = lenses.map((l) => ({ ...l }));
+          const summary = buildRunSummary({
+            spec: BASE_SPEC,
+            config: { ...BASE_CONFIG, verifierMode },
+            status: "success",
+            durationMs: 100,
+            tickets: [],
+            verifyPhase: {
+              rounds: 1,
+              approved: expected.every((l) => l.approved),
+              blockingIssuesRemaining: expected.reduce((acc, l) => acc + l.blockingIssuesCount, 0),
+              mode,
+              lenses: inputLenses,
+            },
+          });
+
+          // Mutate caller-owned array and first element after building summary
+          inputLenses.push({ name: "quality", approved: false, blockingIssuesCount: 99 });
+          if (inputLenses[0]) {
+            (inputLenses[0] as { blockingIssuesCount: number }).blockingIssuesCount = 999;
+          }
+
+          expect(summary.config.verifierMode).toBe(verifierMode);
+          expect(summary.verifyPhase?.mode).toBe(mode);
+          expect(summary.verifyPhase?.lenses).toEqual(expected);
+        },
+      ),
+      { numRuns: 50 },
+    );
   });
 
   it("emits a failure RunSummary with normalized durations and null verifyPhase when aborted", () => {

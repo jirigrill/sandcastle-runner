@@ -2,6 +2,7 @@
   "baseBranch": "main",
   "builderModel": "opencode-go/deepseek-v4.1-flash#high",
   "verifierModel": "opencode-go/qwen3.8-flash#xhigh",
+  "verifierMode": "auto",
   "verifyCommand": "pnpm verify",
   "maxVerifyRounds": 3,
   "maxGateRetries": 3,

@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe("parseCliArgs", () => {
-  it("parses --spec, --issue, and all 11 supported v2 flags", () => {
+  it("parses --spec, --issue, and all 12 supported v2 flags", () => {
     const repo = makeTempDir();
     const cfgPath = path.join(repo, "custom.json");
     writeFileSync(cfgPath, JSON.stringify({ allowWeb: false, maxVerifyRounds: 2 }));
@@ -38,6 +38,8 @@ describe("parseCliArgs", () => {
       "openai/gpt-5#high",
       "--verifier",
       "anthropic/claude-4#medium",
+      "--verifier-mode",
+      "parallel",
       "--verify-command",
       "npm test",
       "--base-branch",
@@ -59,6 +61,7 @@ describe("parseCliArgs", () => {
       integrationBranch: "integration/spec-30",
       builderModel: "openai/gpt-5#high",
       verifierModel: "anthropic/claude-4#medium",
+      verifierMode: "parallel",
       verifyCommand: "npm test",
       maxVerifyRounds: 2,
       allowWeb: false,
@@ -70,6 +73,7 @@ describe("parseCliArgs", () => {
     const issueCfg = parseCliArgs(["--repo", repo, "--issue", "42"]);
     expect(issueCfg.specNumber).toBe(42);
     expect(issueCfg.integrationBranch).toBe("integration/spec-42");
+    expect(issueCfg.verifierMode).toBe("auto");
     expect(issueCfg.noPr).toBe(false);
     expect(issueCfg.fresh).toBe(false);
   });
@@ -94,6 +98,7 @@ describe("parseCliArgs", () => {
     const modelArb = fc.tuple(tokenArb, tokenArb).map(([p, m]) => `${p}/${m}#high`);
     const branchArb = fc.stringMatching(/^[a-z][a-z0-9/-]{1,12}$/);
     const cmdArb = fc.stringMatching(/^[a-z]{2,8}( [a-z]{2,8})?$/);
+    const modeArb = fc.constantFrom("auto", "single", "parallel");
 
     fc.assert(
       fc.property(
@@ -103,18 +108,22 @@ describe("parseCliArgs", () => {
         fc.option(branchArb, { nil: undefined }),
         fc.option(cmdArb, { nil: undefined }),
         fc.option(cmdArb, { nil: undefined }),
-        (fileBuilder, cliBuilder, fileBranch, cliBranch, fileCmd, cliCmd) => {
+        fc.option(modeArb, { nil: undefined }),
+        fc.option(modeArb, { nil: undefined }),
+        (fileBuilder, cliBuilder, fileBranch, cliBranch, fileCmd, cliCmd, fileMode, cliMode) => {
           const repo = makeTempDir();
           const fileCfg: Record<string, unknown> = {};
           if (fileBuilder !== undefined) fileCfg.builderModel = fileBuilder;
           if (fileBranch !== undefined) fileCfg.baseBranch = fileBranch;
           if (fileCmd !== undefined) fileCfg.verifyCommand = fileCmd;
+          if (fileMode !== undefined) fileCfg.verifierMode = fileMode;
           writeFileSync(path.join(repo, "sandcastle.config.json"), JSON.stringify(fileCfg));
 
           const argv = ["--repo", repo, "--spec", "1"];
           if (cliBuilder !== undefined) argv.push("--builder", cliBuilder);
           if (cliBranch !== undefined) argv.push("--base-branch", cliBranch);
           if (cliCmd !== undefined) argv.push("--verify-command", cliCmd);
+          if (cliMode !== undefined) argv.push("--verifier-mode", cliMode);
 
           const resolved = parseCliArgs(argv);
           expect(resolved.builderModel).toBe(
@@ -125,6 +134,9 @@ describe("parseCliArgs", () => {
           );
           expect(resolved.verifyCommand).toBe(
             cliCmd ?? fileCmd ?? DEFAULT_RUNNER_CONFIG.verifyCommand,
+          );
+          expect(resolved.verifierMode).toBe(
+            cliMode ?? fileMode ?? DEFAULT_RUNNER_CONFIG.verifierMode,
           );
         },
       ),
@@ -161,6 +173,9 @@ describe("parseCliArgs", () => {
     expect(() =>
       parseCliArgs(["--repo", repo, "--spec", "1", "--builder", "bad-model"]),
     ).toThrow(/Invalid value for --builder/);
+    expect(() =>
+      parseCliArgs(["--repo", repo, "--spec", "1", "--verifier-mode", "dual"]),
+    ).toThrow(/Invalid value for --verifier-mode/);
     expect(() =>
       parseCliArgs(["--repo", repo, "--spec", "1", "--verify-command", "   "]),
     ).toThrow(/non-empty/);

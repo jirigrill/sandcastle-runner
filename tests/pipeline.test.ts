@@ -20,6 +20,7 @@ function makeConfig(overrides: Partial<CliConfig> = {}): CliConfig {
     integrationBranch: "integration/spec-30",
     builderModel: "opencode-go/deepseek-v4.1-flash#high",
     verifierModel: "opencode-go/qwen3.8-flash#xhigh",
+    verifierMode: "auto",
     verifyCommand: "pnpm verify",
     maxVerifyRounds: 3,
     maxGateRetries: 3,
@@ -124,7 +125,14 @@ describe("runPipeline", () => {
 
     expect(summary.status).toBe("success");
     expect(summary.prUrl).toBe("https://github.com/o/r/pull/99");
-    expect(summary.verifyPhase).toEqual({ rounds: 1, approved: true, blockingIssuesRemaining: 0 });
+    expect(summary.config.verifierMode).toBe("auto");
+    expect(summary.verifyPhase).toEqual({
+      rounds: 1,
+      approved: true,
+      blockingIssuesRemaining: 0,
+      mode: "single",
+      lenses: [{ name: "single", approved: true, blockingIssuesCount: 0 }],
+    });
     expect(summary.tickets).toHaveLength(1);
     expect(summary.tickets[0]?.status).toBe("completed");
     expect(events).toContain("startBuilder:build-30");
@@ -205,7 +213,13 @@ describe("runPipeline", () => {
     expect(runner.runVerifier).toHaveBeenCalledTimes(2);
     expect(runner.resumeBuilder).toHaveBeenCalledTimes(1);
     expect(vi.mocked(runner.resumeBuilder).mock.calls[0]?.[1]).toContain("src/a.ts:10 missing check");
-    expect(summary.verifyPhase).toEqual({ rounds: 2, approved: true, blockingIssuesRemaining: 0 });
+    expect(summary.verifyPhase).toEqual({
+      rounds: 2,
+      approved: true,
+      blockingIssuesRemaining: 0,
+      mode: "single",
+      lenses: [{ name: "single", approved: true, blockingIssuesCount: 0 }],
+    });
   });
 
   it("fails on exhausted verify rounds and writes failed run-summary.json", async () => {
@@ -227,7 +241,13 @@ describe("runPipeline", () => {
 
       expect(summary.status).toBe("failed");
       expect(summary.error).toContain("exhausted");
-      expect(summary.verifyPhase).toEqual({ rounds: 2, approved: false, blockingIssuesRemaining: 2 });
+      expect(summary.verifyPhase).toEqual({
+        rounds: 2,
+        approved: false,
+        blockingIssuesRemaining: 2,
+        mode: "single",
+        lenses: [{ name: "single", approved: false, blockingIssuesCount: 2 }],
+      });
       expect(ghCalls).toHaveLength(0);
       expect(outPath).toBe(path.join(tmp, SANDCASTLE_LOGS_SUBDIR, RUN_SUMMARY_FILENAME));
       const disk = JSON.parse(readFileSync(outPath, "utf8"));

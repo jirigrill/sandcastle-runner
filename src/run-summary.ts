@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import type { VerifierMode } from "./config.js";
 
 export const SANDCASTLE_LOGS_SUBDIR = ".sandcastle/logs";
 export const RUN_SUMMARY_FILENAME = "run-summary.json";
@@ -17,6 +18,7 @@ export interface RunSummarySpec {
 export interface RunSummaryConfigSnapshot {
   readonly builderModel: string;
   readonly verifierModel: string;
+  readonly verifierMode: VerifierMode;
   readonly verifyCommand: string;
   readonly allowWeb: boolean;
   readonly maxVerifyRounds: number;
@@ -29,10 +31,18 @@ export interface TicketRunSummary {
   readonly durationMs: number;
   readonly gateRetries: number;
 }
+export type VerifyLensName = "single" | "correctness" | "quality";
+export interface VerifyLensSummary {
+  readonly name: VerifyLensName;
+  readonly approved: boolean;
+  readonly blockingIssuesCount: number;
+}
 export interface VerifyPhaseSummary {
   readonly rounds: number;
   readonly approved: boolean;
   readonly blockingIssuesRemaining: number;
+  readonly mode: "single" | "parallel";
+  readonly lenses: readonly VerifyLensSummary[];
 }
 export interface RunSummary {
   readonly spec: RunSummarySpec;
@@ -64,7 +74,9 @@ export function buildRunSummary(params: BuildRunSummaryParams): RunSummary {
     tickets: params.tickets
       .map((t): TicketRunSummary => ({ ...t, durationMs: normalizeDurationMs(t.durationMs) }))
       .sort((a, b) => a.ticketNumber - b.ticketNumber),
-    verifyPhase: params.verifyPhase ? { ...params.verifyPhase } : null,
+    verifyPhase: params.verifyPhase
+      ? { ...params.verifyPhase, lenses: params.verifyPhase.lenses.map((l) => ({ ...l })) }
+      : null,
   };
 }
 

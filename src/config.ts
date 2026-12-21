@@ -13,11 +13,15 @@ export const ModelSpecSchema = z
   .string()
   .regex(MODEL_SPEC_RE, "Invalid ModelSpec: expected provider/model or provider/model#<effort>");
 
+export const VerifierModeSchema = z.enum(["auto", "single", "parallel"]);
+export type VerifierMode = z.infer<typeof VerifierModeSchema>;
+
 export const SandcastleConfigFileSchema = z
   .object({
     baseBranch: z.string().min(1).optional(),
     builderModel: ModelSpecSchema.optional(),
     verifierModel: ModelSpecSchema.optional(),
+    verifierMode: VerifierModeSchema.optional(),
     verifyCommand: z.string().refine((v) => v.trim().length > 0, "verifyCommand must be non-empty").optional(),
     maxVerifyRounds: z.number().int().positive().optional(),
     maxGateRetries: z.number().int().positive().optional(),
@@ -35,6 +39,7 @@ export const DEFAULT_RUNNER_CONFIG: RunnerDefaults = {
   baseBranch: "main",
   builderModel: "opencode-go/deepseek-v4.1-flash#high",
   verifierModel: "opencode-go/qwen3.8-flash#xhigh",
+  verifierMode: "auto",
   verifyCommand: DEFAULT_VERIFY_COMMAND,
   maxVerifyRounds: 3,
   maxGateRetries: 3,

@@ -3,6 +3,8 @@ import {
   DEFAULT_RUNNER_CONFIG,
   ModelSpecSchema,
   type RunnerDefaults,
+  type VerifierMode,
+  VerifierModeSchema,
   expandHomePath,
   loadConfigFile,
 } from "./config.js";
@@ -21,19 +23,27 @@ export interface CliConfig extends RunnerDefaults {
 }
 
 const VALUE_FLAGS = new Set([
-  "repo", "spec", "issue", "spec-file", "ticket", "builder", "verifier", "verify-command", "base-branch", "config",
+  "repo", "spec", "issue", "spec-file", "ticket", "builder", "verifier", "verifier-mode", "verify-command", "base-branch", "config",
 ]);
 const BOOL_FLAGS = new Set(["no-pr", "dry-run", "fresh"]);
 
 const USAGE =
   "Usage: pnpm run:spec -- --repo <path> (--spec <N> | --issue <N> | --spec-file <path>) " +
-  "[--ticket <N>] [--builder <ModelSpec>] [--verifier <ModelSpec>] [--verify-command <cmd>] " +
-  "[--base-branch <branch>] [--no-pr] [--dry-run] [--fresh] [--config <path>]";
+  "[--ticket <N>] [--builder <ModelSpec>] [--verifier <ModelSpec>] [--verifier-mode <auto|single|parallel>] " +
+  "[--verify-command <cmd>] [--base-branch <branch>] [--no-pr] [--dry-run] [--fresh] [--config <path>]";
 
 function parseModelSpec(raw: string, flagName: string): string {
   const parsed = ModelSpecSchema.safeParse(raw);
   if (!parsed.success) {
     throw new Error(`Invalid value for --${flagName} ("${raw}"): ${parsed.error.issues[0]?.message ?? "Invalid ModelSpec"}\n${USAGE}`);
+  }
+  return parsed.data;
+}
+
+function parseVerifierMode(raw: string): VerifierMode {
+  const parsed = VerifierModeSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new Error(`Invalid value for --verifier-mode ("${raw}"): expected auto, single, or parallel\n${USAGE}`);
   }
   return parsed.data;
 }
@@ -100,8 +110,8 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
   const repoPath = path.resolve(values.get("repo") ?? process.cwd());
   const { config: fileCfg, sourcePath: configPath } = loadConfigFile(repoPath, values.get("config"));
   const base = mergeConfigDefaults(fileCfg);
-  const [ticketRaw, builderRaw, verifierRaw, verifyCmdRaw, baseBranchRaw] = [
-    values.get("ticket"), values.get("builder"), values.get("verifier"), values.get("verify-command"), values.get("base-branch"),
+  const [ticketRaw, builderRaw, verifierRaw, verifierModeRaw, verifyCmdRaw, baseBranchRaw] = [
+    values.get("ticket"), values.get("builder"), values.get("verifier"), values.get("verifier-mode"), values.get("verify-command"), values.get("base-branch"),
   ];
 
   return {
@@ -115,6 +125,7 @@ export function parseCliArgs(argv: readonly string[]): CliConfig {
     integrationBranch: `integration/spec-${specNumber}`,
     builderModel: builderRaw !== undefined ? parseModelSpec(builderRaw, "builder") : base.builderModel,
     verifierModel: verifierRaw !== undefined ? parseModelSpec(verifierRaw, "verifier") : base.verifierModel,
+    verifierMode: verifierModeRaw !== undefined ? parseVerifierMode(verifierModeRaw) : base.verifierMode,
     verifyCommand: requireNonEmpty(verifyCmdRaw ?? base.verifyCommand, verifyCmdRaw !== undefined ? "--verify-command" : "verifyCommand"),
     noPr: specFile !== null ? true : bools.has("no-pr"),
     dryRun: bools.has("dry-run"),

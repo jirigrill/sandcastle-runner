@@ -8,6 +8,7 @@ import {
   DEFAULT_VERIFY_COMMAND,
   ModelSpecSchema,
   SandcastleConfigFileSchema,
+  VerifierModeSchema,
   expandHomePath,
   loadConfigFile,
 } from "../src/config.js";
@@ -33,6 +34,7 @@ describe("config defaults and path expansion", () => {
       baseBranch: "main",
       builderModel: "opencode-go/deepseek-v4.1-flash#high",
       verifierModel: "opencode-go/qwen3.8-flash#xhigh",
+      verifierMode: "auto",
       verifyCommand: "pnpm verify",
       maxVerifyRounds: 3,
       maxGateRetries: 3,
@@ -86,12 +88,31 @@ describe("ModelSpecSchema", () => {
   });
 });
 
+describe("VerifierModeSchema", () => {
+  it("accepts auto, single, and parallel and rejects invalid modes (PBT)", () => {
+    for (const valid of ["auto", "single", "parallel"] as const) {
+      expect(VerifierModeSchema.safeParse(valid)).toEqual({ success: true, data: valid });
+    }
+
+    fc.assert(
+      fc.property(
+        fc.string().filter((s) => s !== "auto" && s !== "single" && s !== "parallel"),
+        (invalid) => {
+          expect(VerifierModeSchema.safeParse(invalid).success).toBe(false);
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+});
+
 describe("SandcastleConfigFileSchema and loadConfigFile", () => {
-  it("accepts all 10 v2 config keys and rejects unknown keys", () => {
+  it("accepts all 11 v2 config keys and rejects unknown keys or invalid verifierMode", () => {
     const valid = SandcastleConfigFileSchema.safeParse({
       baseBranch: "develop",
       builderModel: "openai/gpt-5#medium",
       verifierModel: "anthropic/claude-4#high",
+      verifierMode: "parallel",
       verifyCommand: "npm test",
       maxVerifyRounds: 2,
       maxGateRetries: 4,
@@ -101,6 +122,11 @@ describe("SandcastleConfigFileSchema and loadConfigFile", () => {
       skillsDir: "~/my-skills",
     });
     expect(valid.success).toBe(true);
+
+    const invalidMode = SandcastleConfigFileSchema.safeParse({
+      verifierMode: "dual",
+    });
+    expect(invalidMode.success).toBe(false);
 
     const unknownKey = SandcastleConfigFileSchema.safeParse({
       concurrency: 3,
@@ -118,6 +144,7 @@ describe("SandcastleConfigFileSchema and loadConfigFile", () => {
     const runnerLoaded = loadConfigFile(repo);
     expect(runnerLoaded.sourcePath).toMatch(/sandcastle\.config\.json$/);
     expect(runnerLoaded.config.verifierModel).toBe("opencode-go/qwen3.8-flash#xhigh");
+    expect(runnerLoaded.config.verifierMode).toBe("auto");
 
     const repoCfgPath = path.join(repo, "sandcastle.config.json");
     writeFileSync(repoCfgPath, JSON.stringify({ baseBranch: "develop", maxGateRetries: 5 }));
