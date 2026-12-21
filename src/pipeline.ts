@@ -2,13 +2,16 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { CliConfig } from "./cli.js";
+import type { VerifierMode } from "./config.js";
 import {
   type ExecResult, type PreparedBranch, detectCompletedTickets, execCmd, execShell,
-  getDiffStat, mustExec, prepareBranch, pushBranch, runDeterministicGate,
+  getDiffStat, mustExec, parseDiffStatChangedLines, prepareBranch, pushBranch, runDeterministicGate,
 } from "./git.js";
-import { getVerifyReviewFocus, loadPrompt } from "./prompts.js";
+import { type VerifyLens, getVerifyReviewFocus, loadPrompt } from "./prompts.js";
 import { type AgentRunner, type BuilderSession, createSandcastleRunner } from "./runner.js";
-import { type RunSummary, type TicketRunSummary, type VerifyPhaseSummary, buildRunSummary } from "./run-summary.js";
+import {
+  type RunSummary, type TicketRunSummary, type VerifyLensSummary, type VerifyPhaseSummary, buildRunSummary,
+} from "./run-summary.js";
 import { type SpecContext, type TicketNode, formatClosesFooter, selectTargetTickets } from "./spec.js";
 
 export interface PipelineDeps {
@@ -115,53 +118,113 @@ async function runBuildPhase(
   return session;
 }
 
+export const PARALLEL_DIFF_LINE_THRESHOLD = 1_000;
+
+type ActiveVerifyMode = "single" | "parallel";
+const PARALLEL_LENSES: readonly VerifyLens[] = ["correctness", "quality"];
+
+function resolveVerifyMode(
+  verifierMode: VerifierMode,
+  ticketCount: number,
+  diffStat: string,
+): ActiveVerifyMode {
+  if (verifierMode === "single" || verifierMode === "parallel") return verifierMode;
+  return ticketCount > 1 || parseDiffStatChangedLines(diffStat) > PARALLEL_DIFF_LINE_THRESHOLD
+    ? "parallel"
+    : "single";
+}
+
 async function runVerifyPhase(
   ctx: PipelineContext, targetTickets: readonly TicketNode[], initialSession: BuilderSession | null,
 ): Promise<{ verifyPhase: VerifyPhaseSummary; error: string | null }> {
   const { config, spec, branch, baseSha, deps } = ctx;
   let session = initialSession;
   const ticketsSummary = targetTickets.map((t) => `### Ticket #${t.number}: ${t.title}\n${t.body}`).join("\n\n");
+  let activeMode: ActiveVerifyMode | null = null;
+
   for (let round = 1; round <= config.maxVerifyRounds; round++) {
     const [commits, diffStat] = await Promise.all([
       deps.getCommitsOnBranch(config.repoPath, baseSha), deps.getDiffStat(config.repoPath, baseSha),
     ]);
-    const verdict = await deps.runner.runVerifier(`verify-round-${round}`, loadPrompt("verify-integration", {
+    // Resolve once from Round 1's diffStat so a fix shrinking the diff across the threshold does not flip modes mid-verify.
+    activeMode ??= resolveVerifyMode(config.verifierMode, targetTickets.length, diffStat);
+    const activeLenses: readonly VerifyLens[] = activeMode === "parallel" ? PARALLEL_LENSES : ["single"];
+    const baseVars = {
       SPEC_NUMBER: String(spec.specNumber), SPEC_TITLE: spec.specTitle, SPEC_BODY: spec.specBody,
       TICKETS_SUMMARY: ticketsSummary, INTEGRATION_BRANCH: branch, BASE_BRANCH: config.baseBranch,
       COMMITS: commits, DIFF_STAT: diffStat, SKILLS_DIR: config.skillsDir,
-      REVIEW_FOCUS: getVerifyReviewFocus("single"),
+    };
+
+    const lensResults = await Promise.all(
+      activeLenses.map(async (lens) => {
+        const runName = activeMode === "parallel" ? `verify-round-${round}-${lens}` : `verify-round-${round}`;
+        const prompt = loadPrompt("verify-integration", {
+          ...baseVars,
+          REVIEW_FOCUS: getVerifyReviewFocus(lens),
+        });
+        const verdict = await deps.runner.runVerifier(runName, prompt);
+        const approved = verdict.approved && verdict.issues.length === 0;
+        const rawIssues = approved
+          ? []
+          : verdict.issues.length > 0
+            ? verdict.issues
+            : [verdict.summary || "Verifier rejected without issues."];
+        return { lens, verdict, approved, rawIssues };
+      }),
+    );
+
+    const lenses: VerifyLensSummary[] = lensResults.map(({ lens, approved, rawIssues }) => ({
+      name: lens,
+      approved,
+      blockingIssuesCount: rawIssues.length,
     }));
-    if (verdict.approved && verdict.issues.length === 0) {
+
+    if (lensResults.every((r) => r.approved)) {
       return {
         verifyPhase: {
           rounds: round,
           approved: true,
           blockingIssuesRemaining: 0,
-          mode: "single",
-          lenses: [{ name: "single", approved: true, blockingIssuesCount: 0 }],
+          mode: activeMode,
+          lenses,
         },
         error: null,
       };
     }
-    const issues = verdict.issues.length > 0 ? verdict.issues : [verdict.summary || "Verifier rejected without issues."];
+
+    const seenIssues = new Set<string>();
+    const mergedIssues: string[] = [];
+    for (const { lens, rawIssues } of lensResults) {
+      for (const raw of rawIssues) {
+        const key = raw.trim().toLowerCase();
+        if (seenIssues.has(key)) continue;
+        seenIssues.add(key);
+        mergedIssues.push(activeMode === "parallel" ? `[${lens}] ${raw}` : raw);
+      }
+    }
+
     const failedVerifyPhase: VerifyPhaseSummary = {
       rounds: round,
       approved: false,
-      blockingIssuesRemaining: issues.length,
-      mode: "single",
-      lenses: [{ name: "single", approved: false, blockingIssuesCount: issues.length }],
+      blockingIssuesRemaining: mergedIssues.length,
+      mode: activeMode,
+      lenses,
     };
     if (round >= config.maxVerifyRounds) {
       return {
         verifyPhase: failedVerifyPhase,
-        error: `Verify phase exhausted after ${round} round(s) with ${issues.length} blocking issue(s).`,
+        error: `Verify phase exhausted after ${round} round(s) with ${mergedIssues.length} blocking issue(s).`,
       };
     }
+
+    const reviewSummary = activeMode === "parallel"
+      ? lensResults.map(({ lens, verdict }) => `[${lens}] ${verdict.summary}`).join("\n")
+      : (lensResults[0]?.verdict.summary ?? "");
     const preFixSha = await deps.getHeadSha(config.repoPath);
     const fixPrompt = loadPrompt("fix-review", {
       VERIFY_ROUND: String(round), MAX_VERIFY_ROUNDS: String(config.maxVerifyRounds),
       INTEGRATION_BRANCH: branch, VERIFY_COMMAND: config.verifyCommand,
-      REVIEW_SUMMARY: verdict.summary, ISSUES_LIST: issues.map((i, idx) => `${idx + 1}. ${i}`).join("\n"),
+      REVIEW_SUMMARY: reviewSummary, ISSUES_LIST: mergedIssues.map((i, idx) => `${idx + 1}. ${i}`).join("\n"),
     });
     session = session === null
       ? await deps.runner.startBuilder(`fix-round-${round}`, fixPrompt)
@@ -172,13 +235,18 @@ async function runVerifyPhase(
       return { verifyPhase: failedVerifyPhase, error: `Fix round ${round} exhausted gate retries: ${gate.error}` };
     }
   }
+
+  const fallbackMode = activeMode ?? resolveVerifyMode(config.verifierMode, targetTickets.length, "");
+  const fallbackLenses: VerifyLensSummary[] = (fallbackMode === "parallel" ? PARALLEL_LENSES : (["single"] as const)).map(
+    (name) => ({ name, approved: false, blockingIssuesCount: 1 }),
+  );
   return {
     verifyPhase: {
       rounds: config.maxVerifyRounds,
       approved: false,
       blockingIssuesRemaining: 1,
-      mode: "single",
-      lenses: [{ name: "single", approved: false, blockingIssuesCount: 1 }],
+      mode: fallbackMode,
+      lenses: fallbackLenses,
     },
     error: "Verify phase failed.",
   };

@@ -53,6 +53,21 @@ export function parseCompletedTicketNumbers(commitSubjects: readonly string[], t
   return new Set(ticketNumbers.filter((n) => new RegExp(`#${n}(?!\\d)`).test(joined)));
 }
 
+export function parseDiffStatChangedLines(diffStat: string): number {
+  const lines = diffStat
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!/^\d+\s+files?\s+changed\b/.test(line)) continue;
+    const insertions = Number(line.match(/(\d+)\s+insertions?\(\+\)/)?.[1] ?? 0);
+    const deletions = Number(line.match(/(\d+)\s+deletions?\(-\)/)?.[1] ?? 0);
+    return insertions + deletions;
+  }
+  return 0;
+}
+
 export async function prepareBranch(
   repoPath: string,
   integrationBranch: string,

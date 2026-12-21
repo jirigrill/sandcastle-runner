@@ -11,6 +11,7 @@ import {
   getDiffStat,
   isDirtyStatusIgnoringSandcastle,
   parseCompletedTicketNumbers,
+  parseDiffStatChangedLines,
   prepareBranch,
   pushBranch,
   runDeterministicGate,
@@ -77,6 +78,42 @@ describe("pure git helpers", () => {
           const subjects = completed.map((n) => `feat: implement #${n} stuff`);
           const detected = parseCompletedTicketNumbers(subjects, ticketNums);
           expect([...detected].sort((a, b) => a - b)).toEqual([...completed].sort((a, b) => a - b));
+        },
+      ),
+      { numRuns: 100 },
+    );
+  });
+
+  it("parses changed line counts from git diff --stat output", () => {
+    expect(parseDiffStatChangedLines("")).toBe(0);
+    expect(parseDiffStatChangedLines("not a diff stat")).toBe(0);
+    expect(parseDiffStatChangedLines(" 1 file changed, 1 insertion(+)")).toBe(1);
+    expect(parseDiffStatChangedLines(" 1 file changed, 1 deletion(-)")).toBe(1);
+    expect(parseDiffStatChangedLines(" 2 files changed, 1 insertion(+), 1 deletion(-)")).toBe(2);
+    expect(
+      parseDiffStatChangedLines(
+        [
+          " src/a.ts | 120 ++++++++++++++++++++++++++++++++++++++++++++++++++",
+          " src/b.ts |  45 -------------------",
+          " 3 files changed, 120 insertions(+), 45 deletions(-)",
+        ].join("\n"),
+      ),
+    ).toBe(165);
+    expect(parseDiffStatChangedLines(" 1 file changed, 0 insertions(+), 0 deletions(-)")).toBe(0);
+  });
+
+  it("sums insertions and deletions accurately across arbitrary diff stats (PBT)", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 500 }),
+        fc.integer({ min: 0, max: 100_000 }),
+        fc.integer({ min: 0, max: 100_000 }),
+        (files, ins, del) => {
+          const parts = [`${files} ${files === 1 ? "file" : "files"} changed`];
+          if (ins > 0) parts.push(`${ins} ${ins === 1 ? "insertion" : "insertions"}(+)`);
+          if (del > 0) parts.push(`${del} ${del === 1 ? "deletion" : "deletions"}(-)`);
+          const stat = ` src/file.ts | ${ins + del} ++--\n ${parts.join(", ")}\n`;
+          expect(parseDiffStatChangedLines(stat)).toBe(ins + del);
         },
       ),
       { numRuns: 100 },

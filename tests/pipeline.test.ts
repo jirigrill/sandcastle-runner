@@ -344,6 +344,222 @@ describe("runPipeline", () => {
     expect(summary.tickets[0]?.status).toBe("failed");
     expect(summary.tickets[0]?.gateRetries).toBe(1);
   });
+
+  it("runs parallel correctness and quality lenses concurrently in auto mode for multi-ticket Specs", async () => {
+    let resolveFirst!: (val: ReviewResult) => void;
+    let resolveSecond!: (val: ReviewResult) => void;
+    const started: string[] = [];
+
+    const { deps, runner } = makeHarness();
+    vi.mocked(runner.runVerifier).mockImplementation((name: string) => {
+      started.push(name);
+      return new Promise<ReviewResult>((resolve) => {
+        if (started.length === 1) {
+          resolveFirst = resolve;
+        } else {
+          resolveSecond = resolve;
+          // Both lenses started before either resolved -> proves concurrency
+          resolveFirst({ approved: true, summary: "Correctness ok", issues: [] });
+          resolveSecond({ approved: true, summary: "Quality ok", issues: [] });
+        }
+      });
+    });
+
+    const spec = makeSpec([makeTicket(31), makeTicket(32, { blockedBy: [31] })]);
+    const summary = await runPipeline(makeConfig({ noPr: true, verifierMode: "auto" }), spec, deps);
+
+    expect(summary.status).toBe("success");
+    expect(started).toEqual(["verify-round-1-correctness", "verify-round-1-quality"]);
+    expect(runner.runVerifier).toHaveBeenCalledTimes(2);
+    const correctnessPrompt = vi.mocked(runner.runVerifier).mock.calls[0]?.[1] ?? "";
+    const qualityPrompt = vi.mocked(runner.runVerifier).mock.calls[1]?.[1] ?? "";
+    expect(correctnessPrompt).toContain("Lens A");
+    expect(correctnessPrompt).not.toContain("Lens B");
+    expect(qualityPrompt).toContain("Lens B");
+    expect(qualityPrompt).not.toContain("Lens A");
+    expect(summary.verifyPhase).toEqual({
+      rounds: 1,
+      approved: true,
+      blockingIssuesRemaining: 0,
+      mode: "parallel",
+      lenses: [
+        { name: "correctness", approved: true, blockingIssuesCount: 0 },
+        { name: "quality", approved: true, blockingIssuesCount: 0 },
+      ],
+    });
+  });
+
+  it("escalates 1-ticket auto mode to parallel when diff exceeds 1,000 changed lines", async () => {
+    const { deps: largeDeps, runner: largeRunner } = makeHarness({
+      getDiffStat: vi.fn(async () => " 12 files changed, 700 insertions(+), 301 deletions(-)"),
+    });
+    const largeSummary = await runPipeline(makeConfig({ noPr: true, verifierMode: "auto" }), makeSpec([makeTicket(30)]), largeDeps);
+    expect(largeSummary.status).toBe("success");
+    expect(largeRunner.runVerifier).toHaveBeenCalledTimes(2);
+    expect(largeSummary.verifyPhase?.mode).toBe("parallel");
+
+    const { deps: boundaryDeps, runner: boundaryRunner } = makeHarness({
+      getDiffStat: vi.fn(async () => " 10 files changed, 600 insertions(+), 400 deletions(-)"),
+    });
+    const boundarySummary = await runPipeline(makeConfig({ noPr: true, verifierMode: "auto" }), makeSpec([makeTicket(30)]), boundaryDeps);
+    expect(boundarySummary.status).toBe("success");
+    expect(boundaryRunner.runVerifier).toHaveBeenCalledTimes(1);
+    expect(boundarySummary.verifyPhase?.mode).toBe("single");
+  });
+
+  it("honors explicit verifierMode single and parallel overrides", async () => {
+    const { deps: singleDeps, runner: singleRunner } = makeHarness();
+    const multiSpec = makeSpec([makeTicket(31), makeTicket(32)]);
+    const singleSummary = await runPipeline(makeConfig({ noPr: true, verifierMode: "single" }), multiSpec, singleDeps);
+    expect(singleSummary.status).toBe("success");
+    expect(singleRunner.runVerifier).toHaveBeenCalledTimes(1);
+    expect(singleRunner.runVerifier).toHaveBeenCalledWith("verify-round-1", expect.any(String));
+    expect(singleSummary.verifyPhase?.mode).toBe("single");
+
+    const { deps: parallelDeps, runner: parallelRunner } = makeHarness();
+    const smallSpec = makeSpec([makeTicket(30)]);
+    const parallelSummary = await runPipeline(makeConfig({ noPr: true, verifierMode: "parallel" }), smallSpec, parallelDeps);
+    expect(parallelSummary.status).toBe("success");
+    expect(parallelRunner.runVerifier).toHaveBeenCalledTimes(2);
+    expect(parallelSummary.verifyPhase?.mode).toBe("parallel");
+  });
+
+  it("handles mixed parallel verdict with a single warm fix pass, gate check, and full re-verify of both lenses", async () => {
+    const { deps, runner } = makeHarness();
+    vi.mocked(runner.runVerifier).mockImplementation(async (name: string): Promise<ReviewResult> => {
+      if (name === "verify-round-1-correctness") {
+        return { approved: true, summary: "Correctness clean", issues: [] };
+      }
+      if (name === "verify-round-1-quality") {
+        return { approved: false, summary: "Missing edge test", issues: ["tests/a.test.ts:10 add failure test"] };
+      }
+      return { approved: true, summary: "All good now", issues: [] };
+    });
+
+    const spec = makeSpec([makeTicket(31), makeTicket(32, { blockedBy: [31] })]);
+    const summary = await runPipeline(makeConfig({ noPr: true }), spec, deps);
+
+    expect(summary.status).toBe("success");
+    expect(vi.mocked(runner.runVerifier).mock.calls.map((c) => c[0])).toEqual([
+      "verify-round-1-correctness",
+      "verify-round-1-quality",
+      "verify-round-2-correctness",
+      "verify-round-2-quality",
+    ]);
+    // 1 resume for Ticket #32 + 1 warm resume for fix-round-1
+    expect(runner.resumeBuilder).toHaveBeenCalledTimes(2);
+    const fixPrompt = vi.mocked(runner.resumeBuilder).mock.calls[1]?.[1] ?? "";
+    expect(fixPrompt).toContain("[correctness] Correctness clean");
+    expect(fixPrompt).toContain("[quality] Missing edge test");
+    expect(fixPrompt).toContain("[quality] tests/a.test.ts:10 add failure test");
+    // 2 build gates + 1 fix gate
+    expect(deps.runGate).toHaveBeenCalledTimes(3);
+    expect(summary.verifyPhase).toEqual({
+      rounds: 2,
+      approved: true,
+      blockingIssuesRemaining: 0,
+      mode: "parallel",
+      lenses: [
+        { name: "correctness", approved: true, blockingIssuesCount: 0 },
+        { name: "quality", approved: true, blockingIssuesCount: 0 },
+      ],
+    });
+  });
+
+  it("merges dual rejections, deduplicates case-trimmed identical issues, and synthesizes fallback issues", async () => {
+    const { deps, runner } = makeHarness();
+    vi.mocked(runner.runVerifier).mockImplementation(async (name: string): Promise<ReviewResult> => {
+      if (name === "verify-round-1-correctness") {
+        return {
+          approved: false,
+          summary: "Race condition",
+          issues: ["src/a.ts:12 Unhandled rejection", "src/b.ts:8 Timeout missing"],
+        };
+      }
+      if (name === "verify-round-1-quality") {
+        return {
+          approved: false,
+          summary: "Duplicate + dead code",
+          issues: ["  SRC/A.TS:12 unhandled rejection  ", "src/c.ts:4 Dead helper"],
+        };
+      }
+      if (name === "verify-round-2-correctness") {
+        return { approved: false, summary: "Fallback reason from correctness", issues: [] };
+      }
+      if (name === "verify-round-2-quality") {
+        return { approved: true, summary: "Quality clean", issues: [] };
+      }
+      return { approved: true, summary: "Approved", issues: [] };
+    });
+
+    const summary = await runPipeline(
+      makeConfig({ noPr: true, verifierMode: "parallel", maxVerifyRounds: 3 }),
+      makeSpec([makeTicket(30)]),
+      deps,
+    );
+
+    expect(summary.status).toBe("success");
+    expect(runner.resumeBuilder).toHaveBeenCalledTimes(2);
+
+    const round1FixPrompt = vi.mocked(runner.resumeBuilder).mock.calls[0]?.[1] ?? "";
+    expect(round1FixPrompt).toContain("1. [correctness] src/a.ts:12 Unhandled rejection");
+    expect(round1FixPrompt).toContain("2. [correctness] src/b.ts:8 Timeout missing");
+    expect(round1FixPrompt).toContain("3. [quality] src/c.ts:4 Dead helper");
+    expect(round1FixPrompt).not.toContain("[quality]   SRC/A.TS:12");
+
+    const round2FixPrompt = vi.mocked(runner.resumeBuilder).mock.calls[1]?.[1] ?? "";
+    expect(round2FixPrompt).toContain("1. [correctness] Fallback reason from correctness");
+    expect(summary.verifyPhase?.rounds).toBe(3);
+  });
+
+  it("reports combined blockingIssuesRemaining and per-lens final-round summaries when parallel verify exhausts", async () => {
+    const { deps, runner } = makeHarness();
+    vi.mocked(runner.runVerifier).mockImplementation(async (name: string): Promise<ReviewResult> => {
+      if (name.endsWith("-correctness")) {
+        return { approved: false, summary: "Correctness broken", issues: ["bug A"] };
+      }
+      return { approved: false, summary: "Quality broken", issues: [] };
+    });
+
+    const summary = await runPipeline(
+      makeConfig({ noPr: true, verifierMode: "parallel", maxVerifyRounds: 2 }),
+      makeSpec([makeTicket(30)]),
+      deps,
+    );
+
+    expect(summary.status).toBe("failed");
+    expect(summary.error).toContain("exhausted after 2 round(s) with 2 blocking issue(s)");
+    expect(summary.verifyPhase).toEqual({
+      rounds: 2,
+      approved: false,
+      blockingIssuesRemaining: 2,
+      mode: "parallel",
+      lenses: [
+        { name: "correctness", approved: false, blockingIssuesCount: 1 },
+        { name: "quality", approved: false, blockingIssuesCount: 1 },
+      ],
+    });
+  });
+
+  it("fails the run cleanly and records RunSummary.error when a parallel lens throws", async () => {
+    const { deps, runner } = makeHarness();
+    vi.mocked(runner.runVerifier).mockImplementation(async (name: string): Promise<ReviewResult> => {
+      if (name.endsWith("-quality")) {
+        throw new Error("Fatal verifier schema error");
+      }
+      return { approved: true, summary: "Correctness ok", issues: [] };
+    });
+
+    const summary = await runPipeline(
+      makeConfig({ noPr: true, verifierMode: "parallel" }),
+      makeSpec([makeTicket(30)]),
+      deps,
+    );
+
+    expect(summary.status).toBe("failed");
+    expect(summary.error).toBe("Fatal verifier schema error");
+    expect(summary.verifyPhase).toBeNull();
+  });
 });
 
 describe("runSpecCli", () => {
