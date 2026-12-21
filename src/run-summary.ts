@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { VerifierMode } from "./config.js";
+import type { ActiveVerifyMode, VerifierMode } from "./config.js";
+import type { VerifyLens } from "./prompts.js";
 
 export const SANDCASTLE_LOGS_SUBDIR = ".sandcastle/logs";
 export const RUN_SUMMARY_FILENAME = "run-summary.json";
@@ -31,7 +32,7 @@ export interface TicketRunSummary {
   readonly durationMs: number;
   readonly gateRetries: number;
 }
-export type VerifyLensName = "single" | "correctness" | "quality";
+export type VerifyLensName = VerifyLens;
 export interface VerifyLensSummary {
   readonly name: VerifyLensName;
   readonly approved: boolean;
@@ -41,7 +42,7 @@ export interface VerifyPhaseSummary {
   readonly rounds: number;
   readonly approved: boolean;
   readonly blockingIssuesRemaining: number;
-  readonly mode: "single" | "parallel";
+  readonly mode: ActiveVerifyMode;
   readonly lenses: readonly VerifyLensSummary[];
 }
 export interface RunSummary {

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import type { CliConfig } from "./cli.js";
-import type { VerifierMode } from "./config.js";
+import type { ActiveVerifyMode, VerifierMode } from "./config.js";
 import {
   type ExecResult, type PreparedBranch, detectCompletedTickets, execCmd, execShell,
   getDiffStat, mustExec, parseDiffStatChangedLines, prepareBranch, pushBranch, runDeterministicGate,
@@ -120,8 +120,27 @@ async function runBuildPhase(
 
 export const PARALLEL_DIFF_LINE_THRESHOLD = 1_000;
 
-type ActiveVerifyMode = "single" | "parallel";
-const PARALLEL_LENSES: readonly VerifyLens[] = ["correctness", "quality"];
+interface VerifyModeConfig {
+  readonly lenses: readonly VerifyLens[];
+  readonly formatRunName: (round: number, lens: VerifyLens) => string;
+  readonly formatIssue: (lens: VerifyLens, issue: string) => string;
+  readonly formatSummary: (results: readonly { readonly lens: VerifyLens; readonly summary: string }[]) => string;
+}
+
+const VERIFY_MODE_CONFIG: Record<ActiveVerifyMode, VerifyModeConfig> = {
+  single: {
+    lenses: ["single"],
+    formatRunName: (round) => `verify-round-${round}`,
+    formatIssue: (_lens, issue) => issue,
+    formatSummary: (results) => results[0]?.summary ?? "",
+  },
+  parallel: {
+    lenses: ["correctness", "quality"],
+    formatRunName: (round, lens) => `verify-round-${round}-${lens}`,
+    formatIssue: (lens, issue) => `[${lens}] ${issue}`,
+    formatSummary: (results) => results.map(({ lens, summary }) => `[${lens}] ${summary}`).join("\n"),
+  },
+};
 
 function resolveVerifyMode(
   verifierMode: VerifierMode,
@@ -148,7 +167,7 @@ async function runVerifyPhase(
     ]);
     // Resolve once from Round 1's diffStat so a fix shrinking the diff across the threshold does not flip modes mid-verify.
     activeMode ??= resolveVerifyMode(config.verifierMode, targetTickets.length, diffStat);
-    const activeLenses: readonly VerifyLens[] = activeMode === "parallel" ? PARALLEL_LENSES : ["single"];
+    const modeConfig = VERIFY_MODE_CONFIG[activeMode];
     const baseVars = {
       SPEC_NUMBER: String(spec.specNumber), SPEC_TITLE: spec.specTitle, SPEC_BODY: spec.specBody,
       TICKETS_SUMMARY: ticketsSummary, INTEGRATION_BRANCH: branch, BASE_BRANCH: config.baseBranch,
@@ -156,8 +175,8 @@ async function runVerifyPhase(
     };
 
     const lensResults = await Promise.all(
-      activeLenses.map(async (lens) => {
-        const runName = activeMode === "parallel" ? `verify-round-${round}-${lens}` : `verify-round-${round}`;
+      modeConfig.lenses.map(async (lens) => {
+        const runName = modeConfig.formatRunName(round, lens);
         const prompt = loadPrompt("verify-integration", {
           ...baseVars,
           REVIEW_FOCUS: getVerifyReviewFocus(lens),
@@ -199,7 +218,7 @@ async function runVerifyPhase(
         const key = raw.trim().toLowerCase();
         if (seenIssues.has(key)) continue;
         seenIssues.add(key);
-        mergedIssues.push(activeMode === "parallel" ? `[${lens}] ${raw}` : raw);
+        mergedIssues.push(modeConfig.formatIssue(lens, raw));
       }
     }
 
@@ -217,9 +236,9 @@ async function runVerifyPhase(
       };
     }
 
-    const reviewSummary = activeMode === "parallel"
-      ? lensResults.map(({ lens, verdict }) => `[${lens}] ${verdict.summary}`).join("\n")
-      : (lensResults[0]?.verdict.summary ?? "");
+    const reviewSummary = modeConfig.formatSummary(
+      lensResults.map(({ lens, verdict }) => ({ lens, summary: verdict.summary })),
+    );
     const preFixSha = await deps.getHeadSha(config.repoPath);
     const fixPrompt = loadPrompt("fix-review", {
       VERIFY_ROUND: String(round), MAX_VERIFY_ROUNDS: String(config.maxVerifyRounds),
@@ -236,20 +255,7 @@ async function runVerifyPhase(
     }
   }
 
-  const fallbackMode = activeMode ?? resolveVerifyMode(config.verifierMode, targetTickets.length, "");
-  const fallbackLenses: VerifyLensSummary[] = (fallbackMode === "parallel" ? PARALLEL_LENSES : (["single"] as const)).map(
-    (name) => ({ name, approved: false, blockingIssuesCount: 1 }),
-  );
-  return {
-    verifyPhase: {
-      rounds: config.maxVerifyRounds,
-      approved: false,
-      blockingIssuesRemaining: 1,
-      mode: fallbackMode,
-      lenses: fallbackLenses,
-    },
-    error: "Verify phase failed.",
-  };
+  throw new Error("Verify phase failed.");
 }
 
 async function mustGh(deps: PipelineDeps, args: readonly string[], cwd: string): Promise<string> {

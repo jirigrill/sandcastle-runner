@@ -20,7 +20,7 @@ Thin TypeScript AFK orchestrator (~1,000 LOC across 9 `src/` modules) built on `
 
 - [GLOSSARY.md](./GLOSSARY.md) — canonical domain vocabulary (`Spec`, `Ticket`, `IntegrationBranch`, `Builder`, `Verifier`, `AgentRunner`, `DeterministicGate`, `RunnerConfig`, `RunSummary`, `ModelSpec`).
 - [CODING_STANDARDS.md](./CODING_STANDARDS.md) — TypeScript, linting, and property-based testing standards.
-- `sandcastle.config.json` & `src/config.ts` — 10-key user-adjustable runner configuration and schema.
+- `sandcastle.config.json` & `src/config.ts` — 11-key user-adjustable runner configuration and schema (including `verifierMode`).
 - `src/` — 9 focused orchestrator modules (`cli.ts`, `config.ts`, `spec.ts`, `git.ts`, `runner.ts`, `prompts.ts`, `pipeline.ts`, `run-summary.ts`, `run-spec.ts`).
 - `prompts/` — 4 Markdown templates (`build-ticket.md`, `verify-integration.md`, `fix-review.md`, `pr-body.md`) rendered via single-pass `{{VAR}}` interpolation in `src/prompts.ts`.
 

@@ -15,6 +15,7 @@ export const ModelSpecSchema = z
 
 export const VerifierModeSchema = z.enum(["auto", "single", "parallel"]);
 export type VerifierMode = z.infer<typeof VerifierModeSchema>;
+export type ActiveVerifyMode = Exclude<VerifierMode, "auto">;
 
 export const SandcastleConfigFileSchema = z
   .object({
